@@ -27,7 +27,8 @@ h1{font:500 46px/1.02 var(--serif);margin:14px 0 0;letter-spacing:.005em}
 #step code{font:inherit;color:var(--fg);opacity:.85}
 #scrub .tick{position:absolute;top:50%;width:1px;height:9px;background:var(--dim);transform:translate(-50%,-50%);opacity:.7}
 #caption{font:italic 400 19px/1.35 var(--serif);color:var(--dim);margin-top:8px;min-height:1.35em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#parts{pointer-events:auto;margin-top:16px;display:flex;gap:6px}
+#parts{pointer-events:auto;margin-top:16px;display:flex;gap:6px;align-items:center}
+#parts .sep{width:1px;height:16px;background:var(--hair);margin:0 6px}
 .pill{font:500 9.5px/1 var(--mono);letter-spacing:.22em;text-transform:uppercase;padding:7px 11px;border:1px solid var(--hair);border-radius:999px;background:transparent;color:var(--dim);cursor:pointer;transition:all .2s}
 .pill:hover{color:var(--fg)}
 .pill.on{color:var(--bg);background:var(--fg);border-color:var(--fg)}
@@ -171,9 +172,9 @@ function applyOp(p, s, op, dirty){
     case 'C': s.marks.clear(); break;
     case 'g': if (s.base) { const x = op[1] - p.ox, y = op[2] - p.oy;
       if (x >= 0 && y >= 0 && x < p.gw && y < p.gh) { const i = y * p.gw + x; s.base[i] = op[3]; if (dirty) dirty.push(i); } } break;
-    case 'p': if (op[2] == null) s.paths.delete(op[1]); else s.paths.set(op[1], { tone:op[2], c:op[3] }); break;
+    case 'p': if (op[2] == null) s.paths.delete(op[1]); else s.paths.set(op[1], { tone:op[2], c:op[3], head:op[4] !== 0 }); break;
     case 'P': s.paths.delete(op[1]); break;
-    case 'pa': { const o = s.paths.get(op[1]); s.paths.set(op[1], { tone:op[2] != null ? op[2] : o ? o.tone : 'path', c:o ? o.c.concat(op[3]) : op[3] }); break; }
+    case 'pa': { const o = s.paths.get(op[1]); s.paths.set(op[1], { tone:op[2] != null ? op[2] : o ? o.tone : 'path', c:o ? o.c.concat(op[3]) : op[3], head:o ? o.head : true }); break; }
     case 'n': { if (op[2] == null) { s.pts.delete(op[1]); break; }
       const prev = s.pts.get(op[1]);
       s.pts.set(op[1], { tone:op[2], pos:op[3] != null ? op[3] : prev && prev.pos, label:op[4] != null ? op[4] : prev && prev.label });
@@ -292,9 +293,9 @@ let baseCanvas = null, bctx = null;
 
 function addTrace(t){
   if (!t || typeof t !== 'object' || (!t.frames && !t.grid && !t.graph)) return null;
-  t.day = +t.day || 0; t.part = +t.part || 1;
-  traces = traces.filter(o => !(o.day === t.day && o.part === t.part));
-  traces.push(t); traces.sort((a, b) => a.day - b.day || a.part - b.part);
+  t.day = +t.day || 0; t.part = +t.part || 1; t.ex = t.input === 'example';
+  traces = traces.filter(o => !(o.day === t.day && o.part === t.part && o.ex === t.ex));
+  traces.push(t); traces.sort((a, b) => a.day - b.day || a.part - b.part || a.ex - b.ex);
   return t;
 }
 
@@ -409,7 +410,7 @@ function select(t){
   speedIdx = SPEEDS.findIndex(s => s >= fps); if (speedIdx < 0) speedIdx = SPEEDS.length - 1;
   speedIdx = Math.min(speedIdx, SPEEDS.indexOf(1000));
   $('#speed').textContent = SPEEDS[speedIdx] + ' f/s';
-  history.replaceState(null, '', `#d${t.day}p${t.part}`);
+  try { history.replaceState(null, '', `#${key(t)}`); } catch (e) {}
   renderHeader(); renderDays(); buildMetrics();
   playing = false; acc = 0;
   if (P.N > 1) setTimeout(() => { if (T === t && cur === 0) setPlaying(true); }, 500);
@@ -428,14 +429,27 @@ const fmt = v => { if (v == null || v === '' || (typeof v === 'number' && !isFin
   const s = Math.abs(n) >= 1e15 ? String(v) : Number.isInteger(n) ? n.toLocaleString('en-US') : n.toLocaleString('en-US', { maximumFractionDigits:2 });
   return s.replace(/,/g, ' '); };
 const pad = n => String(n).padStart(2, '0');
-function eyebrowText(t){ return [ 'Advent of Code', t.year, `Day ${pad(t.day)}`, `Part ${WORDS[t.part] || t.part}` ].filter(Boolean).join('  ·  '); }
+function eyebrowText(t){ return [ 'Advent of Code', t.year, `Day ${pad(t.day)}`, `Part ${WORDS[t.part] || t.part}`, t.ex ? 'Example' : '' ].filter(Boolean).join('  ·  '); }
+const key = t => `d${t.day}p${t.part}${t.ex ? 'ex' : ''}`;
+// the closest replay to `want`: same day, then same part, then same input
+function pick(day, part, ex){
+  const opts = traces.filter(t => t.day === day);
+  return opts.find(t => t.part === part && t.ex === ex) || opts.find(t => t.part === part)
+    || opts.find(t => t.ex === ex) || opts[0];
+}
 function renderHeader(){
   $('#eyebrow').innerHTML = eyebrowText(T).replace(/(Day \d+)/, '<b>$1</b>');
   $('#title').textContent = T.title || `Day ${T.day}`;
   $('#answerv').textContent = fmt(T.answer);
-  const parts = traces.filter(o => o.day === T.day);
-  $('#parts').innerHTML = parts.length > 1 ? parts.map(o => `<button class="pill${o === T ? ' on' : ''}" data-part="${o.part}">Part ${WORDS[o.part] || o.part}</button>`).join('') : '';
-  $('#parts').querySelectorAll('button').forEach(b => b.onclick = () => select(parts.find(o => o.part === +b.dataset.part)));
+  const same = traces.filter(o => o.day === T.day);
+  const parts = [...new Set(same.map(o => o.part))], inputs = [...new Set(same.map(o => o.ex))];
+  const pill = (on, attr, label) => `<button class="pill${on ? ' on' : ''}" ${attr}>${label}</button>`;
+  $('#parts').innerHTML =
+    (parts.length > 1 ? parts.map(p => pill(p === T.part, `data-part="${p}"`, `Part ${WORDS[p] || p}`)).join('') : '') +
+    (parts.length > 1 && inputs.length > 1 ? '<span class="sep"></span>' : '') +
+    (inputs.length > 1 ? [false, true].map(e => pill(e === T.ex, `data-ex="${+e}"`, e ? 'Example' : 'Input')).join('') : '');
+  $('#parts').querySelectorAll('button').forEach(b => b.onclick = () =>
+    select(b.dataset.part ? pick(T.day, +b.dataset.part, T.ex) : pick(T.day, T.part, b.dataset.ex === '1')));
   document.title = `Day ${T.day}${T.title ? ' — ' + T.title : ''} · AoC Replays`;
 }
 function renderDays(){
@@ -445,8 +459,7 @@ function renderDays(){
     return `<button class="day${T && T.day === d ? ' on' : ''}" data-day="${d}" title="Day ${d}">${pad(d)}${ps.includes(1) ? '<i class="p1"></i>' : ''}${ps.includes(2) ? '<i class="p2"></i>' : ''}</button>`;
   }).join('') : '';
   $('#days').querySelectorAll('button').forEach(b => b.onclick = () => {
-    const d = +b.dataset.day, opts = traces.filter(t => t.day === d);
-    select(opts.find(t => T && t.part === T.part) || opts[0]);
+    select(pick(+b.dataset.day, T ? T.part : 1, T ? T.ex : false));
   });
   $('#empty').classList.toggle('show', !traces.length);
   $('#transport').style.visibility = traces.length ? '' : 'hidden';
@@ -557,6 +570,7 @@ function drawPaths(){
       ctx.strokeStyle = rgba(col, .14 * col[3]); ctx.lineWidth = lw * 3.4; ctx.stroke();
       ctx.strokeStyle = rgba(col, .92 * col[3]); ctx.lineWidth = lw; ctx.stroke();
     }
+    if (pa.head === false) continue;
     const h = pts[pts.length - 1];
     glowDot(h[0], h[1], u ? clamp(u * .3, 2.4 * DPR, 9 * DPR) : 3 * DPR, col);
   }
@@ -759,8 +773,15 @@ function onEnd(){
 }
 
 /* -------------------------------------------------------------- exports */
-const fileBase = () => `day${pad(T.day)}-${T.part}`;
-function download(blob, name){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+const fileBase = () => `day${pad(T.day)}-${T.part}${T.ex ? '-ex' : ''}`;
+const vsapi = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null;  // inside the VS Code tab
+function download(blob, name){
+  if (vsapi) {  // webviews can't download: hand the file to the extension, which saves it
+    const r = new FileReader();
+    r.onload = () => vsapi.postMessage({ type:'save', name, data:String(r.result).split(',')[1] });
+    r.readAsDataURL(blob); return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 function savePng(){ if (!P) return; burn = true; draw(); canvas.toBlob(b => download(b, fileBase() + '.png')); burn = false; dirty = true; }
 function record(){
   if (!P || recording || !window.MediaRecorder) return;
@@ -838,11 +859,19 @@ addEventListener('drop', async e => {
 });
 
 /* ----------------------------------------------------------------- boot */
-try { if (localStorage.getItem('aocviz-theme') === 'paper') { themeName = 'ink'; toggleTheme(); } } catch (e) {}
+let savedTheme = null; try { savedTheme = localStorage.getItem('aocviz-theme'); } catch (e) {}
+if (savedTheme === 'paper') { themeName = 'ink'; toggleTheme(); }
+function followVsCode(){  // inside VS Code, with no theme chosen by hand: match its light/dark theme
+  if (savedTheme || !document.body.className.includes('vscode-')) return;
+  const want = document.body.classList.contains('vscode-light') ? 'paper' : 'ink';
+  if (want !== themeName) { toggleTheme(); try { localStorage.removeItem('aocviz-theme'); } catch (e) {} }
+}
+followVsCode();
+new MutationObserver(followVsCode).observe(document.body, { attributes:true, attributeFilter:['class'] });
 try { const d = JSON.parse($('#aocviz-data').textContent); (Array.isArray(d) ? d : [d]).forEach(addTrace); } catch (e) { console.warn('aocviz: bad embedded data', e); }
 resize();
-const m = location.hash.match(/^#d(\d+)p(\d+)/);
-const startT = (m && traces.find(t => t.day === +m[1] && t.part === +m[2])) || traces[traces.length - 1];
+const m = (window.AOCVIZ_FOCUS ? '#' + window.AOCVIZ_FOCUS : location.hash).match(/^#d(\d+)p(\d+)(ex)?/);
+const startT = (m && traces.find(t => t.day === +m[1] && t.part === +m[2] && t.ex === !!m[3])) || traces[traces.length - 1];
 renderDays();
 if (startT) select(startT);
 $('#speed').textContent = SPEEDS[speedIdx] + ' f/s';

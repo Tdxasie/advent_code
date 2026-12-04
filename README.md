@@ -13,12 +13,24 @@ Optional: put your adventofcode.com `session` cookie in `.aoc_session` and input
 |---|---|
 | `uv run aoc new` | create today's day (`<day>dec.py`, `ex.txt`, `input.txt`) |
 | `uv run aoc run -e` | run the latest day on `ex.txt` |
-| `uv run aoc run` | run it on the real input (timed) |
+| `uv run aoc run` | run it on the real input (timed; fetches `input.txt` if it's missing) |
+| `uv run aoc submit` | submit the answer of your last real run (asks for Enter first) |
+| `uv run aoc submit 1234 -d 4 -p 2` | submit a given answer for a given day / part |
 | `uv run aoc p2` | start part 2 (copies `<day>dec.py` to `<day>decp2.py`) |
-| `uv run aoc viz` | open the replays |
+| `uv run aoc puzzle` | the latest day's puzzle text, as a link (`aoc new` and `aoc p2` do it too) |
+| `uv run aoc input 5` | fetch the input of day 5 |
+| `uv run aoc input --all` | fetch every missing input of the year (new computer) |
+| `uv run aoc viz` | the replays, as a link (`--browser` to open them in your browser) |
+| `uv run aoc serve --stop` | stop the local page server (`--here` to run it in the current terminal) |
 | `uv run aoc -y 2024 run 4 2` | a specific year / day / part |
 
 `-y` goes before the command. After `.venv\Scripts\Activate.ps1`, `aoc` works without `uv run`.
+
+**Pages in VS Code:** `aoc puzzle` and `aoc viz` print `http://localhost:8737/...` links. Ctrl+click one in VS Code's terminal and it opens in the Integrated Browser. Leave the tabs open: they reload by themselves after `aoc new`, `aoc p2` and `aoc run`. The small server behind them starts by itself, in the background, and only serves those pages, only to your machine. Example runs (`-e`) get their own replay: switch with the *Input / Example* buttons. An empty `ex.txt` gets filled with the puzzle's first example block: check it's the right one.
+
+**Submitting:** the answer is the last line your solution prints. The verdict plays in the open puzzle tab. `.aoc/answers.json` keeps every attempt, so `aoc submit` refuses an answer already rejected, an answer beyond a known "too high" / "too low", and anything during the lockout after a wrong answer.
+
+**New computer:** `uv sync`, put the cookie in `.aoc_session`, then `uv run aoc input --all`.
 
 ## Viz
 
@@ -32,7 +44,7 @@ Nothing else to set up. Positions are always `(row, col)`, like `lines[row][col]
 
 ```python
 tot = 0
-for line in viz.each(lines):  # was: for line in lines:
+for line in viz.each(lines):            # was: for line in lines:
     tot += int(line)
 ```
 
@@ -42,7 +54,7 @@ One snapshot per iteration (at most about 2,500, whatever the input size). The l
 
 ```python
 while queue:
-    viz.tick()  # first line of the body
+    viz.tick()                          # first line of the body
     r, c = queue.popleft()
     ...
 ```
@@ -51,12 +63,12 @@ while queue:
 
 ```python
 counts = {}
-for line in viz.each(lines):  # counts is drawn as bars
+for line in viz.each(lines):            # counts is drawn as bars
     counts[int(line)] = counts.get(int(line), 0) + 1
 
-top = viz.sorted(counts.items(), key=lambda kv: kv[1])[-3:]  # was: sorted(...)
+top = viz.sorted(counts.items(), key=lambda kv: kv[1])[-3:]   # was: sorted(...)
 
-for k, v in viz.each(top):  # the 3 winners turn gold
+for k, v in viz.each(top):              # the 3 winners turn gold
     tot *= k
 ```
 
@@ -66,7 +78,7 @@ Same result as `sorted()`, guaranteed. It animates only when the items are bars 
 
 ```python
 regexp = re.compile(r"mul\((\d+),(\d+)\)")
-for m in viz.finditer(regexp, text):  # was: regexp.finditer(text)
+for m in viz.finditer(regexp, text):    # was: regexp.finditer(text)
     tot += int(m[1]) * int(m[2])
 ```
 
@@ -78,7 +90,7 @@ Same matches as `finditer`. The text is shown as a block and each match lights u
 while inside(pos):
     viz.tick()
     pos = move(pos)
-    viz.trail(pos)  # the line grows, the head glows
+    viz.trail(pos)                      # the line grows, the head glows
 ```
 
 Several trails: `viz.trail(a, name="A")`, `viz.trail(b, name="B", tone="teal")`. Clear one: `viz.path("A", None)`.
@@ -89,8 +101,8 @@ Several trails: `viz.trail(a, name="A")`, `viz.trail(b, name="B", tone="teal")`.
 for x in viz.each(range(len(lines))):
     for y in range(len(lines[0])):
         if found(x, y):
-            viz.mark((x, y))  # one cell
-            viz.mark([(x, y), (x, y + 1)], "teal")  # several cells, another colour
+            viz.mark((x, y))                          # one cell
+            viz.mark([(x, y), (x, y + 1)], "teal")    # several cells, another colour
 ```
 
 Colours: `gold` (default), `teal`, `rose`, `violet`, `sky`, `moss`, `ivory`, `#hex`, `"teal@0.4"` (transparent), or a **number** (mapped onto a colour scale across the whole replay).

@@ -1,0 +1,170 @@
+<!-- aoc submit: full-screen verdict, injected into .aoc/puzzle.html and played once -->
+<div id="verdict" hidden>
+  <canvas id="v-fx"></canvas>
+  <div class="v-card">
+    <div class="v-eyebrow"></div>
+    <div class="v-title"></div>
+    <div class="v-answer"></div>
+    <div class="v-stars"></div>
+    <div class="v-note"></div>
+    <svg class="v-ring" viewBox="0 0 120 120" hidden><circle cx="60" cy="60" r="54" class="v-ring-bg"/><circle cx="60" cy="60" r="54" class="v-ring-fg"/><text x="60" y="66" class="v-ring-t"></text></svg>
+  </div>
+  <div class="v-hint">click or Esc to close</div>
+</div>
+<style>
+#verdict{position:fixed;inset:0;z-index:50;display:grid;place-items:center;cursor:pointer;
+  background:radial-gradient(ellipse at 50% 45%,rgba(30,26,18,.86),rgba(8,8,10,.96));backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  opacity:0;transition:opacity .6s ease;color:#ece6d9;font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+#verdict[hidden]{display:none}
+#verdict.on{opacity:1}
+#verdict.off{opacity:0;transition:opacity 1.2s ease}
+#verdict.miss{background:radial-gradient(ellipse at 50% 45%,rgba(40,18,20,.86),rgba(8,8,10,.96))}
+#v-fx{position:absolute;inset:0;width:100%;height:100%}
+.v-card{position:relative;text-align:center;padding:0 24px}
+.v-eyebrow{font-size:11px;letter-spacing:.34em;text-transform:uppercase;color:#8a8478;opacity:0;transform:translateY(8px);transition:all .8s ease .25s}
+.v-title{font:500 clamp(64px,11vw,132px)/1 "Cormorant Garamond","Iowan Old Style",Georgia,serif;margin:18px 0 8px;letter-spacing:.01em}
+.v-title span{display:inline-block;opacity:0;transform:translateY(24px) scale(.96);filter:blur(8px);transition:all .9s cubic-bezier(.2,.7,.2,1)}
+.v-title.in span{opacity:1;transform:none;filter:none}
+.v-answer{font:500 clamp(24px,3.2vw,38px)/1.2 "JetBrains Mono",monospace;color:#d9b56c;letter-spacing:.08em;min-height:1.2em;font-variant-numeric:tabular-nums;
+  text-shadow:0 0 24px rgba(217,181,108,.45)}
+.miss .v-answer{color:#d9827c;text-shadow:0 0 24px rgba(217,130,124,.35)}
+.v-stars{margin-top:26px;font-size:30px;letter-spacing:.4em;color:#3a3a40;height:40px}
+.v-stars .on{color:#d9b56c;text-shadow:0 0 14px rgba(217,181,108,.7)}
+.v-stars .new{display:inline-block;color:#ffe6a8;transform:scale(0);animation:v-pop 1s cubic-bezier(.2,1.6,.4,1) 1.5s forwards;text-shadow:0 0 22px rgba(255,220,140,.95)}
+@keyframes v-pop{to{transform:scale(1)}}
+.v-note{margin-top:14px;font:italic 400 22px "Cormorant Garamond",Georgia,serif;color:#8a8478;opacity:0;transition:opacity 1s ease 1.8s}
+.v-card.in .v-eyebrow,.v-card.in .v-note{opacity:1;transform:none}
+.miss .v-card.in .v-title{animation:v-shake .55s cubic-bezier(.36,.07,.19,.97) .9s both}
+@keyframes v-shake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(5px)}30%,50%,70%{transform:translateX(-9px)}40%,60%{transform:translateX(9px)}}
+.v-ring{width:120px;height:120px;margin:26px auto 0;display:block}
+.v-ring[hidden]{display:none}
+.v-ring-bg{fill:none;stroke:rgba(236,230,217,.1);stroke-width:2}
+.v-ring-fg{fill:none;stroke:#d9827c;stroke-width:2;stroke-linecap:round;transform:rotate(-90deg);transform-origin:60px 60px;stroke-dasharray:339.3}
+.v-ring-t{fill:#ece6d9;font:400 18px "JetBrains Mono",monospace;text-anchor:middle}
+.v-hint{position:absolute;bottom:28px;width:100%;text-align:center;font-size:10px;letter-spacing:.3em;text-transform:uppercase;color:#4b4e58}
+</style>
+<script>
+(() => {
+  const V = __VERDICT__;
+  const seenKey = 'aoc-verdict-' + V.at;
+  // play once, and only right after the submission (not when reopening the page later)
+  try { if (sessionStorage.getItem(seenKey)) return; sessionStorage.setItem(seenKey, '1'); } catch (e) {}
+  if (Date.now() / 1000 - V.at > 180) return;
+
+  const root = document.getElementById('verdict'), card = root.querySelector('.v-card');
+  const $ = s => root.querySelector(s);
+  const part = { 1: 'Part One', 2: 'Part Two' }[V.part] || 'Part ' + V.part;
+  const good = V.status === 'correct', miss = V.status === 'wrong' || V.status === 'wait';
+  const TITLES = { correct: 'Solved.', wrong: 'Not quite.', wait: 'Patience.', already: 'Already solved.', unknown: 'Hmm.' };
+  root.classList.toggle('miss', miss);
+  $('.v-eyebrow').textContent = `Day ${String(V.day).padStart(2, '0')}  ·  ${part}`;
+  $('.v-title').innerHTML = [...TITLES[V.status] || 'Hmm.'].map((c, i) =>
+    `<span style="transition-delay:${0.35 + i * 0.055}s">${c === ' ' ? '&nbsp;' : c}</span>`).join('');
+  if (good) {
+    $('.v-stars').innerHTML = V.part === 2 ? '<span class="on">★</span><span class="new">★</span>' : '<span class="new">★</span><span>★</span>';
+    $('.v-note').textContent = V.rank ? `Rank ${V.rank} on the global leaderboard` : (V.part === 1 ? 'Part two awaits below.' : 'Both stars. The day is yours.');
+  } else if (V.status === 'wrong') {
+    $('.v-note').textContent = V.hint === 'high' ? 'Your answer is too high.' : V.hint === 'low' ? 'Your answer is too low.' : 'That is not the right answer.';
+  } else if (V.status === 'wait') {
+    $('.v-note').textContent = 'You answered too recently.';
+  } else {
+    $('.v-note').textContent = V.text || '';
+  }
+
+  root.hidden = false;
+  requestAnimationFrame(() => { root.classList.add('on'); card.classList.add('in'); $('.v-title').classList.add('in'); });
+
+  // the answer settles in like a slot machine, left to right
+  const target = String(V.answer), glyphs = '0123456789';
+  const t0 = performance.now() + 700;
+  (function spin(now) {
+    const k = Math.floor(Math.max(0, now - t0) / 70);  // characters locked so far
+    $('.v-answer').textContent = [...target].map((c, i) => i < k ? c : (now < t0 ? '' : /\d/.test(c) ? glyphs[Math.random() * 10 | 0] : c)).join('');
+    if (k < target.length) requestAnimationFrame(spin);
+  })(performance.now());
+
+  // countdown before the next allowed attempt
+  if (miss && V.wait) {
+    const ring = $('.v-ring'), fg = $('.v-ring-fg'), label = $('.v-ring-t'), end = V.at + V.wait;
+    ring.hidden = false;
+    (function tick() {
+      const left = Math.max(0, end - Date.now() / 1000);
+      fg.style.strokeDashoffset = 339.3 * (1 - left / V.wait);
+      label.textContent = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+      if (left > 0 && !root.hidden) setTimeout(tick, 250); else label.textContent = 'ready';
+    })();
+  }
+
+  // ---- particles
+  const cv = $('#v-fx'), ctx = cv.getContext('2d'), DPR = Math.max(1, devicePixelRatio || 1);
+  const size = () => { cv.width = innerWidth * DPR; cv.height = innerHeight * DPR; };
+  size(); addEventListener('resize', size);
+  const P = [], palette = good ? ['#d9b56c', '#f4eddd', '#ffe6a8', '#e8c278', '#ffffff'] : ['#d9827c', '#8a8478', '#5a4a4c'];
+  function burst(x, y, n, speed, life) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, v = speed * (0.25 + Math.random() * 0.9);
+      P.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - speed * 0.15, life, age: 0, r: (0.8 + Math.random() * 2.2) * DPR,
+               c: palette[Math.random() * palette.length | 0], star: Math.random() < 0.35, spin: Math.random() * 6, tw: Math.random() * 6 });
+    }
+  }
+  const W = () => cv.width, H = () => cv.height;
+  if (good) {
+    setTimeout(() => burst(W() / 2, H() * 0.42, 260, 16 * DPR, 3.4), 350);
+    setTimeout(() => burst(W() * 0.26, H() * 0.3, 110, 10 * DPR, 2.6), 1150);
+    setTimeout(() => burst(W() * 0.74, H() * 0.34, 110, 10 * DPR, 2.6), 1450);
+    setTimeout(() => burst(W() / 2, H() * 0.42, 160, 12 * DPR, 3.0), 2300);
+  } else if (V.status === 'wrong') {
+    setTimeout(() => { for (let i = 0; i < 70; i++) P.push({ x: Math.random() * W(), y: -10, vx: 0, vy: (0.6 + Math.random()) * DPR, life: 6, age: 0,
+      r: (0.6 + Math.random()) * DPR, c: palette[Math.random() * 3 | 0], star: false, spin: 0, tw: 0 }); }, 500);
+  }
+  const start = performance.now();
+  let last = start;
+  function star(x, y, r, rot) {  // a four-pointed sparkle
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = rot + i * Math.PI / 4, rr = i % 2 ? r * 0.35 : r * 2.4;
+      ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+  (function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000), t = (now - start) / 1000; last = now;
+    ctx.clearRect(0, 0, W(), H());
+    if (good) {
+      // slow golden rays behind the title, swelling in and fading out
+      const glow = Math.min(1, t / 1.2) * Math.max(0, 1 - Math.max(0, t - 5) / 2);
+      ctx.save(); ctx.translate(W() / 2, H() * 0.42); ctx.rotate(t * 0.07);
+      for (let i = 0; i < 24; i++) {
+        ctx.rotate(Math.PI * 2 / 24);
+        const g = ctx.createLinearGradient(0, 0, 0, -Math.max(W(), H()) * 0.7);
+        g.addColorStop(0, `rgba(217,181,108,${0.075 * glow})`); g.addColorStop(1, 'rgba(217,181,108,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-22 * DPR, -H()); ctx.lineTo(22 * DPR, -H()); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+      // the flash: a ring of light expanding once
+      if (t > 0.3 && t < 1.6) {
+        const u = (t - 0.3) / 1.3;
+        ctx.strokeStyle = `rgba(255,230,168,${0.55 * (1 - u)})`; ctx.lineWidth = 2 * DPR * (1 - u) + 0.5;
+        ctx.beginPath(); ctx.arc(W() / 2, H() * 0.42, u * Math.max(W(), H()) * 0.6, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    for (let i = P.length - 1; i >= 0; i--) {
+      const p = P[i];
+      p.age += dt;
+      if (p.age > p.life || p.y > H() + 20) { P.splice(i, 1); continue; }
+      p.vx *= 0.985; p.vy = p.vy * 0.985 + (good ? 0.16 : 0.02) * DPR; p.x += p.vx; p.y += p.vy;
+      const fade = 1 - p.age / p.life, twinkle = 0.6 + 0.4 * Math.sin(p.tw + p.age * 14);
+      ctx.globalAlpha = Math.max(0, fade * twinkle); ctx.fillStyle = p.c;
+      if (p.star) star(p.x, p.y, p.r, p.spin + p.age * 2);
+      else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1;
+    if (!root.hidden) requestAnimationFrame(frame);
+  })(start);
+
+  const close = () => { root.classList.add('off'); setTimeout(() => { root.hidden = true; }, 1200); };
+  root.addEventListener('click', close);
+  addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  if (good || V.status === 'already') setTimeout(close, 7500);  // a miss stays until you close it
+})();
+</script>

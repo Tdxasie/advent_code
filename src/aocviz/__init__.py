@@ -203,6 +203,8 @@ class Viz:
             self.meta["year"] = year
         if space:
             self.meta["space"] = space
+        if os.environ.get("AOC_INPUT") == "example":  # set by `aoc run -e`
+            self.meta["input"] = "example"
         self.out = pathlib.Path(out or os.environ.get("AOCVIZ_DIR", "viz"))
         self._frames, self._ops = [], []
         self._every, self._max, self._tick = max(1, int(every)), max(4, int(max_frames)), 0
@@ -336,7 +338,7 @@ class Viz:
         x, y = self._pt(p)[:2]
         return self._op("g", x, y, str(ch)[:1] or " ")
 
-    def path(self, name, points, tone="path", *, append=False):
+    def path(self, name, points, tone="path", *, append=False, head=True):
         """A polyline, replaced each time you call it with the same name.
         append=True adds points to its end instead (much smaller traces for
         long, growing trails). points=None removes it. In a graph scene,
@@ -349,7 +351,10 @@ class Viz:
             coords = [_id(n) for n in points]
         else:
             coords = self._flat(points)
-        return self._op("pa" if append else "p", _id(name), _tone(tone), coords)
+        op = ["pa" if append else "p", _id(name), _tone(tone), coords]
+        if not head:  # plain line, no glowing dot at its end (scenery: rings, borders...)
+            op.append(0)
+        return self._op(*op)
 
     def point(self, name, pos=None, tone="a", label=None):
         """A dot (robot, particle, node...). Re-call with the same name to move it.
@@ -544,6 +549,9 @@ class Viz:
                 self._snapshot(frame.f_locals, i, item, track, spot)
         if started and i >= 0 and i % step and not (n and i == n - 1):
             self._snapshot(sys._getframe(1).f_locals, i, item, track, spot)
+        if getattr(self, "_cursor", False):  # nor does the row cursor
+            self.path("cursor", None)
+            self._cursor = False
         if self._loop_hl is not None:  # the moving highlight doesn't outlive its loop
             self._op("bh", None, [self._loop_hl])
             self._loop_hl = None
@@ -609,7 +617,10 @@ class Viz:
             caption = f"Iteration {i + 1}"
         else:
             caption = f"Step {i + 1} · {repr(item)[:60]}"
-        self.frame(caption)
+        if any(op[0] == "t" for op in self._ops):
+            self.frame()  # your viz.caption(...) from this iteration wins over the automatic one
+        else:
+            self.frame(caption)
 
     def _update_cells(self, f_locals, track):
         """Sets / dicts of positions become coloured cells, one colour per variable.
@@ -755,7 +766,8 @@ class Viz:
         if self._dim == 3:
             doc["dim"] = 3
         doc["frames"] = frames
-        path = pathlib.Path(path) if path else self.out / f"day{doc['day']:02d}-{doc['part']}.json"
+        suffix = "-ex" if doc.get("input") == "example" else ""
+        path = pathlib.Path(path) if path else self.out / f"day{doc['day']:02d}-{doc['part']}{suffix}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(doc, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
         self._dirty = False
@@ -776,7 +788,7 @@ class Viz:
 viz = Viz(rc=True)
 
 # ---------------------------------------------------------------------- CLI
-def build(directory="viz", out=None):
+def build(directory="viz", out=None, focus=None):
     d = pathlib.Path(directory)
     traces = []
     for f in sorted(d.glob("*.json")):
@@ -791,6 +803,8 @@ def build(directory="viz", out=None):
         sys.exit("aocviz: viewer.html is missing its data slot")
     blob = json.dumps(traces, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
     html = viewer.replace(_DATA_SLOT, _DATA_SLOT.replace("[]", blob), 1)
+    if focus:  # which replay to show first, e.g. "d5p1" (beats the #hash kept across reloads)
+        html = html.replace("<head>", f"<head><script>window.AOCVIZ_FOCUS={json.dumps(focus)};</script>", 1)
     out = pathlib.Path(out) if out else d / "index.html"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
