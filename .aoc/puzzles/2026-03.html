@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Foggy Forest</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0d0e12;--fg:#ece6d9;--dim:#8a8478;--hair:rgba(236,230,217,.13);--accent:#d9b56c;--code:#16181e}
+@media (prefers-color-scheme: light){:root{--bg:#f3eee3;--fg:#22201c;--dim:#7c766b;--hair:rgba(34,32,28,.15);--accent:#a87d27;--code:#e9e3d6}}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 15.5px/1.7 "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+main{max-width:76ch;margin:0 auto;padding:44px 28px 80px}
+.eyebrow{font-size:10.5px;letter-spacing:.28em;text-transform:uppercase;color:var(--dim)}
+.eyebrow b{color:var(--accent);font-weight:500}
+h1{font:500 46px/1.05 "Cormorant Garamond",Georgia,serif;margin:12px 0 34px}
+h2{font:500 26px/1.2 "Cormorant Garamond",Georgia,serif;margin:44px 0 14px;padding-top:30px;border-top:1px solid var(--hair)}
+article:first-of-type h2{display:none}
+p,li{margin:0 0 14px}
+em{font-style:normal;color:var(--accent);text-shadow:0 0 10px color-mix(in srgb,var(--accent) 45%,transparent)}
+code{background:var(--code);border-radius:4px;padding:1px 5px;font-size:.93em}
+pre{background:var(--code);border:1px solid var(--hair);border-radius:8px;padding:14px 18px;overflow-x:auto;line-height:1.45}
+pre code{background:none;padding:0}
+a{color:var(--fg);text-decoration-color:var(--dim);text-underline-offset:3px}
+.answer{font-family:"Cormorant Garamond",Georgia,serif;font-size:20px;color:var(--dim)}
+.answer code{font-family:"JetBrains Mono",monospace;font-size:15px;color:var(--accent)}
+</style></head><body><main>
+<div class="eyebrow">Advent of Code &middot; 2026 &middot; <b>Day 03</b> &middot; Parts One &amp; Two</div>
+<h1>Foggy Forest</h1>
+<article class="day-desc"><h2>--- Day 3: Foggy Forest ---</h2><p>The train comes to a stop in a large, misty forest. The Elves are here for <em>petrichor</em>, and they need the highest quality petrichor possible. The best petrichor comes from natural forests, but the Elves are having trouble remembering whether this part of the forest is <a href="https://en.wikipedia.org/wiki/Old-growth_forest" target="_blank">natural</a> or <a href="https://en.wikipedia.org/wiki/Tree_plantation" target="_blank">artificial</a>.</p>
+<p>The local <a href="https://en.wikipedia.org/wiki/Afforestation" target="_blank">afforestation</a> protocols call for trees in artificial forests to be somewhat evenly spaced, causing them to sometimes appear in predictable arrangements. Even if the forest has been left unattended for a while, these predictable arrangements can sometimes still be detected.</p>
+<p>That's where you come in. The Elves hand you a map of all of the trees in the area (your puzzle input).</p>
+<p>The map is a grid where each position either contains a tree (<code>#</code>) or just ground (<code>.</code>). Your job is to count the number of times that four trees occur exactly at the four corners of a grid-aligned <a href="https://en.wikipedia.org/wiki/Square" target="_blank">square</a>.</p>
+<p>For example, each of these small maps contains one square:</p>
+<pre><code>#...#
+.....
+.....
+.....
+#...#
+</code></pre>
+<pre><code>.#..#
+.....
+.....
+.#..#
+.....
+</code></pre>
+<pre><code>.....
+.....
+.##..
+.##..
+.....
+</code></pre>
+<pre><code>#.###
+.<em>#</em>#.<em>#</em>
+##.##
+.#.#.
+.<em>#</em>#.<em>#</em>
+</code></pre>
+<p>These maps each contain two squares:</p>
+<pre><code>#..#
+.##.
+.##.
+#..#
+</code></pre>
+<pre><code>#...#
+.....
+..#.#
+.....
+#.#.#
+</code></pre>
+<pre><code>#...#..
+.......
+..#...#
+.......
+#...#..
+.......
+..#...#
+</code></pre>
+<pre><code>.##..
+.##.#
+.....
+#.##.
+..##.
+</code></pre>
+<p>This map contains <code><em>5</em></code> squares (four small and one large):</p>
+<pre><code>#.#.#
+.....
+#.#.#
+.....
+#.#.#
+</code></pre>
+<p>This map contains <code><em>30</em></code> squares:</p>
+<pre><code>#####
+#####
+#####
+#####
+#####
+</code></pre>
+<p>Analyze your map of all the trees in the area. <em>How many squares does the map contain?</em></p>
+</article>
+<p class="answer">Your puzzle answer was <code>322</code>.</p>
+<article class="day-desc"><h2 id="part2">--- Part Two ---</h2><p>As you're finishing your analysis, one of the Elves points out that the local afforestation protocols don't actually require that the trees be planted in a grid-aligned way. The resulting squares might be <em>rotated</em>!</p>
+<p>Your job is once again to count squares, but now, you'll need to include squares at any rotation. For example, these maps each contain one square:</p>
+<pre><code>#...#
+.....
+.....
+.....
+#...#
+</code></pre>
+<pre><code>.#...
+....#
+.....
+#....
+...#.
+</code></pre>
+<pre><code>..#..
+.....
+#...#
+.....
+..#..
+</code></pre>
+<pre><code>....#..
+.......
+#......
+.......
+......#
+.......
+..#....
+</code></pre>
+<p>These maps each contain <code><em>6</em></code> squares (four small squares, a <span title="What do you call a psychic Dwarf who has escaped from prison? A small medium at large!">medium</span> square, and a large square):</p>
+<pre><code>#..#..#
+.......
+.......
+#..#..#
+.......
+.......
+#..#..#
+</code></pre>
+<pre><code>..#....
+....#..
+.#....#
+...#...
+#....#.
+..#....
+....#..
+</code></pre>
+<p>This map contains <code><em>5</em></code> squares:</p>
+<pre><code>#.###
+.##.#
+##.##
+.#.#.
+.##.#
+</code></pre>
+<p>This map contains <code><em>196</em></code> squares:</p>
+<pre><code>#######
+#######
+#######
+#######
+#######
+#######
+#######
+</code></pre>
+<p>Analyze your map again. Allowing for rotated squares, <em>how many squares does the map contain?</em></p>
+</article>
+</main></body></html>

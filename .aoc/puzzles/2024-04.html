@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Ceres Search</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0d0e12;--fg:#ece6d9;--dim:#8a8478;--hair:rgba(236,230,217,.13);--accent:#d9b56c;--code:#16181e}
+@media (prefers-color-scheme: light){:root{--bg:#f3eee3;--fg:#22201c;--dim:#7c766b;--hair:rgba(34,32,28,.15);--accent:#a87d27;--code:#e9e3d6}}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 15.5px/1.7 "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+main{max-width:76ch;margin:0 auto;padding:44px 28px 80px}
+.eyebrow{font-size:10.5px;letter-spacing:.28em;text-transform:uppercase;color:var(--dim)}
+.eyebrow b{color:var(--accent);font-weight:500}
+h1{font:500 46px/1.05 "Cormorant Garamond",Georgia,serif;margin:12px 0 34px}
+h2{font:500 26px/1.2 "Cormorant Garamond",Georgia,serif;margin:44px 0 14px;padding-top:30px;border-top:1px solid var(--hair)}
+article:first-of-type h2{display:none}
+p,li{margin:0 0 14px}
+em{font-style:normal;color:var(--accent);text-shadow:0 0 10px color-mix(in srgb,var(--accent) 45%,transparent)}
+code{background:var(--code);border-radius:4px;padding:1px 5px;font-size:.93em}
+pre{background:var(--code);border:1px solid var(--hair);border-radius:8px;padding:14px 18px;overflow-x:auto;line-height:1.45}
+pre code{background:none;padding:0}
+a{color:var(--fg);text-decoration-color:var(--dim);text-underline-offset:3px}
+.answer{font-family:"Cormorant Garamond",Georgia,serif;font-size:20px;color:var(--dim)}
+.answer code{font-family:"JetBrains Mono",monospace;font-size:15px;color:var(--accent)}
+</style></head><body><main>
+<div class="eyebrow">Advent of Code &middot; 2024 &middot; <b>Day 04</b> &middot; Parts One &amp; Two</div>
+<h1>Ceres Search</h1>
+<article class="day-desc"><h2>--- Day 4: Ceres Search ---</h2><p>"Looks like the Chief's not here. Next!" One of The Historians pulls out a device and pushes the only button on it. After a brief flash, you recognize the interior of the <a href="https://adventofcode.com/2019/day/10">Ceres monitoring station</a>!</p>
+<p>As the search for the Chief continues, a small Elf who lives on the station tugs on your shirt; she'd like to know if you could help her with her <em>word search</em> (your puzzle input). She only has to find one word: <code>XMAS</code>.</p>
+<p>This word search allows words to be horizontal, vertical, diagonal, written backwards, or even overlapping other words. It's a little unusual, though, as you don't merely need to find one instance of <code>XMAS</code> - you need to find <em>all of them</em>. Here are a few ways <code>XMAS</code> might appear, where irrelevant characters have been replaced with <code>.</code>:<p>
+<pre><code>..X...
+.SAMX.
+.A..A.
+XMAS.S
+.X....
+</code></pre>
+<p>The actual word search will be full of letters instead. For example:</p>
+<pre><code>MMMSXXMASM
+MSAMXMSMSA
+AMXSXMAAMM
+MSAMASMSMX
+XMASAMXAMM
+XXAMMXXAMA
+SMSMSASXSS
+SAXAMASAAA
+MAMMMXMMMM
+MXMXAXMASX
+</code></pre>
+<p>In this word search, <code>XMAS</code> occurs a total of <code><em>18</em></code> times; here's the same word search again, but where letters not involved in any <code>XMAS</code> have been replaced with <code>.</code>:</p>
+<pre><code>....XXMAS.
+.SAMXMS...
+...S..A...
+..A.A.MS.X
+XMASAMX.MM
+X.....XA.A
+S.S.S.S.SS
+.A.A.A.A.A
+..M.M.M.MM
+.X.X.XMASX
+</code></pre>
+<p>Take a look at the little Elf's word search. <em>How many times does <code>XMAS</code> appear?</em></p>
+</article>
+<p class="answer">Your puzzle answer was <code>2536</code>.</p>
+<article class="day-desc"><h2 id="part2">--- Part Two ---</h2><p>The Elf looks quizzically at you. Did you misunderstand the assignment?</p>
+<p>Looking for the instructions, you flip over the word search to find that this isn't actually an <code><em>XMAS</em></code> puzzle; it's an <span title="This part originally involved searching for something else, but this joke was too dumb to pass up."><code><em>X-MAS</em></code></span> puzzle in which you're supposed to find two <code>MAS</code> in the shape of an <code>X</code>. One way to achieve that is like this:</p>
+<pre><code>M.S
+.A.
+M.S
+</code></pre>
+<p>Irrelevant characters have again been replaced with <code>.</code> in the above diagram. Within the <code>X</code>, each <code>MAS</code> can be written forwards or backwards.</p>
+<p>Here's the same example from before, but this time all of the <code>X-MAS</code>es have been kept instead:</p>
+<pre><code>.M.S......
+..A..MSMS.
+.M.S.MAA..
+..A.ASMSM.
+.M.S.M....
+..........
+S.S.S.S.S.
+.A.A.A.A..
+M.M.M.M.M.
+..........
+</code></pre>
+<p>In this example, an <code>X-MAS</code> appears <code><em>9</em></code> times.</p>
+<p>Flip the word search from the instructions back over to the word search side and try again. <em>How many times does an <code>X-MAS</code> appear?</em></p>
+</article>
+<p class="answer">Your puzzle answer was <code>1875</code>.</p>
+</main></body></html>
