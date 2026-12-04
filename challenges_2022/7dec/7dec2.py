@@ -1,3 +1,4 @@
+from aocviz import viz
 from collections import namedtuple
 import re
 import treelib
@@ -29,7 +30,7 @@ with open('input.txt') as infile:
 
 tree = Tree()
 current_node = None
-for line in lines:
+for line in viz.each(lines):
     line = line.split(' ')
     if line[0] == '$':
         match line[1]:
@@ -68,10 +69,10 @@ total_space_availiable = 70_000_000
 needed = 30_000_000
 
 
-all_weights = sorted([d.weight() for d in tree.all_nodes()])
+all_weights = viz.sorted([d.weight() for d in tree.all_nodes()])
 root_weight = all_weights[-1]
 
 
-print(sorted([i for i in all_weights if i > needed-(total_space_availiable-root_weight)])[0])
+print(viz.sorted([i for i in all_weights if i > needed-(total_space_availiable-root_weight)])[0])
 
 tree.save2file('tree.txt')

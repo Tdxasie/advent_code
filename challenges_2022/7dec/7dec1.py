@@ -1,11 +1,12 @@
+from aocviz import viz
 from collections import namedtuple
 import re
 import treelib
 from treelib import *
 from uuid import uuid1
 
+File = namedtuple("File", "size filename")
 
-File = namedtuple('File', 'size filename')
 
 class Dir(Node):
     def __init__(self, name, id, tree):
@@ -23,19 +24,20 @@ class Dir(Node):
         dir_weights = sum([d.weight() for d in self._tree.children(self.identifier)])
         return files_weight + dir_weights
 
-with open('input.txt') as infile:
+
+with open("input.txt") as infile:
     lines = infile.read().splitlines()
 
 
 tree = Tree()
 current_node = None
-for line in lines:
-    line = line.split(' ')
-    if line[0] == '$':
+for line in viz.each(lines):
+    line = line.split(" ")
+    if line[0] == "$":
         match line[1]:
-            case 'cd':
+            case "cd":
                 name = line[2]
-                if name != '..':
+                if name != "..":
                     try:
                         # add dir to tree and set to current
                         new_id = uuid1()
@@ -49,22 +51,19 @@ for line in lines:
                             if child.tag == name:
                                 current_node = child.identifier
                                 break
-                elif name == '..':
+                elif name == "..":
                     current_node = tree.parent(current_node).identifier
                 else:
-                    print('cacaboudingz')
-            case 'ls':
+                    print("cacaboudingz")
+            case "ls":
                 continue
-    elif line[0] == 'dir':
+    elif line[0] == "dir":
         continue
-    elif re.match('\d+', line[0]):
+    elif re.match("\d+", line[0]):
         tree.get_node(current_node).add_file(int(line[0]), line[1])
     else:
-        print('cacaboudingz')
+        print("cacaboudingz")
 
 tree.show()
 
-print(sum([w for d in tree.all_nodes() if (w:=d.weight())<=100000]))
-                        
-                    
-            
+print(sum([w for d in tree.all_nodes() if (w := d.weight()) <= 100000]))

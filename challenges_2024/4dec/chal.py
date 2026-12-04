@@ -1,3 +1,4 @@
+from aocviz import viz
 with open('input.txt', 'r') as infile:
     lines = infile.read().splitlines()
     
@@ -106,8 +107,9 @@ def mul(kernel, search_zone):
 magic_number = ord('X') * ord('X') + ord('M') * ord('M') + ord('A') * ord('A') + ord('S') * ord('S')
 
 tot = 0
-for x in range(nb_cols):
+for x in viz.each(range(nb_cols), grid=lines[3:-3]):
     for y in range(nb_lines):
+        viz.scan((x, y), kernels)
         idxx = x + 3
         idxy = y + 3
         
@@ -124,6 +126,7 @@ for x in range(nb_cols):
         for kernel in kernels:
             if mul(kernel, search_zone) == magic_number:
                 tot += 1
+                viz.mark(kernel, at=(x, y))
 
 
 print(tot)

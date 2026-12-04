@@ -5,3 +5,5 @@ viz/
 __pycache__/
 .mypy_cache/
 .aoc/
+
+*.zip

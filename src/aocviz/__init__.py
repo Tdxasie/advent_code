@@ -18,6 +18,7 @@ aocviz — turn your own Advent of Code solutions into polished visual replays.
 Recording is ~free to leave in: set AOCVIZ=0 and every call becomes a no-op.
 Traces are plain JSON (see README), so any language can emit them.
 """
+
 from __future__ import annotations
 
 import atexit
@@ -33,7 +34,12 @@ import webbrowser
 __all__ = ["Viz", "viz"]
 __version__ = "1.0"
 
-_ENV_ON = os.environ.get("AOCVIZ", "1").strip().lower() not in ("0", "false", "off", "no")
+_ENV_ON = os.environ.get("AOCVIZ", "1").strip().lower() not in (
+    "0",
+    "false",
+    "off",
+    "no",
+)
 _HERE = pathlib.Path(__file__).resolve().parent
 _DATA_SLOT = '<script id="aocviz-data" type="application/json">[]</script>'
 
@@ -70,24 +76,66 @@ def _tone(t):
     return _num(t)  # numeric tones are auto-normalised across the whole trace
 
 
+_ART = re.compile(
+    r"[#.█▓░ ]{8,}$"
+)  # a printed row of pixels: "#..##.#" (any prefix is ignored)
+
+
+_ART_PART = re.compile(
+    r"[#.\u2588\u2593\u2591 ]+$"
+)  # the row being printed, once a block has started
+
+
+def _art_row(line):
+    m = _ART.search(line.rstrip())
+    if not m or not ("#" in m.group() or "█" in m.group() or len(m.group()) >= 20):
+        return None
+    return m.group()
+
 
 class _Tee:
     """Passes stdout through untouched, remembering the last non-empty line
-    printed (used as the answer when viz.answer() was never called)."""
+    printed (used as the answer when viz.answer() was never called), and the
+    pixel art being printed, if any (rows of '#' and '.', like a CRT screen)."""
 
     def __init__(self, stream):
         self._s, self._cur, self.last = stream, "", None
+        self.text = None  # last line that isn't pixel art
+        self.art = []  # finished rows of the pixel block being printed
+        self.art_on = False  # is the output currently inside that block?
+        self.art_gen = 0  # bumped when a new block starts
 
     def write(self, text):
         self._cur += text
         if "\n" in self._cur:
             *done, self._cur = self._cur.split("\n")
-            for line in reversed(done):
-                if line.strip():
-                    self.last = line.strip()
-                    break
+            for line in done:
+                if not line.strip():
+                    continue
+                self.last = line.strip()
+                row = _art_row(line)
+                if row is None:
+                    if any(
+                        ch.isdigit() for ch in line
+                    ):  # a label like "CRT" isn't an answer
+                        self.text = line.strip()
+                    self.art_on = False
+                    continue
+                if not self.art_on:
+                    self.art, self.art_on, self.art_gen = [], True, self.art_gen + 1
+                self.art.append(row)
             self._cur = self._cur[-4096:]
         return self._s.write(text)
+
+    def screen(self):
+        """The pixel block as printed so far, current unfinished row included."""
+        part = None
+        if self._cur.strip():
+            m = _ART_PART.search(self._cur.rstrip()) if self.art_on else None
+            part = m.group() if m else _art_row(self._cur)
+        if part is not None and not self.art_on:
+            return [part], self.art_gen + 1
+        return (self.art + ([part] if part else [])), self.art_gen
 
     def __getattr__(self, name):
         return getattr(self._s, name)
@@ -124,7 +172,10 @@ _COLL_TONES = ["teal", "gold", "rose", "violet", "sky", "moss"]
 
 def _is_coord(k):
     return isinstance(k, complex) or (
-        isinstance(k, tuple) and len(k) == 2 and all(isinstance(c, int) and not isinstance(c, bool) for c in k))
+        isinstance(k, tuple)
+        and len(k) == 2
+        and all(isinstance(c, int) and not isinstance(c, bool) for c in k)
+    )
 
 
 def _is_coord_coll(v):
@@ -170,9 +221,86 @@ def _find_rows(f_locals):
     if isinstance(cand, list) and cand and all(isinstance(r, str) for r in cand[:50]):
         return cand
     for name, v in f_locals.items():
-        if isinstance(v, list) and len(v) >= 5 and all(isinstance(r, str) for r in v[:50]):
+        if (
+            isinstance(v, list)
+            and len(v) >= 5
+            and all(isinstance(r, str) for r in v[:50])
+        ):
             return v
     return None
+
+
+def _is_tree(v):
+    """A tree object: treelib.Tree, or anything shaped like it (.nodes dict, .parent(id), .root)."""
+    return (
+        (not isinstance(v, (type, dict, list)))
+        and isinstance(getattr(v, "nodes", None), dict)
+        and callable(getattr(v, "parent", None))
+        and hasattr(v, "root")
+    )
+
+
+def _radial_layout(parent):
+    """Positions for a tree given {node: parent}: the root in the middle, one ring per
+    level, leaves spread evenly around the circle and each parent between its children.
+    """
+    import math
+
+    kids = {}
+    for c, p in parent.items():
+        kids.setdefault(p, []).append(c)
+    roots = kids.get(None, [])
+    pos, leaves, total = {}, [], [0]
+
+    def count(
+        n,
+    ):  # leaves under n (order = insertion order: how your code built the tree)
+        k = kids.get(n, [])
+        return 1 if not k else sum(count(c) for c in k)
+
+    for r in roots:
+        total[0] += count(r)
+    seen = [0]
+
+    def place(n, depth):
+        k = kids.get(n, [])
+        if not k:
+            a = 2 * math.pi * (seen[0] + 0.5) / max(1, total[0])
+            seen[0] += 1
+        else:
+            angles = [place(c, depth + 1) for c in k]
+            a = (min(angles) + max(angles)) / 2
+        pos[n] = [round(depth * math.cos(a), 4), round(depth * math.sin(a), 4)]
+        return a
+
+    for r in roots:
+        place(r, 0 if len(roots) == 1 else 1)
+    return pos
+
+
+def _empty(v):
+    """An empty cell of a mask: "\x00", "", " ", ".", 0, None, False."""
+    return (
+        v is None
+        or v is False
+        or (isinstance(v, str) and v in ("", " ", ".", "\x00"))
+        or (_is_num(v) and v == 0)
+    )
+
+
+def _as_masks(m):
+    """One 2D mask (list of rows) or a list of them -> a list of masks."""
+    first = m[0] if len(m) else None
+    if (
+        isinstance(first, (list, tuple))
+        and first
+        and (
+            isinstance(first[0], (list, tuple))
+            or (isinstance(first[0], str) and len(first[0]) > 1)
+        )
+    ):
+        return list(m)
+    return [m]
 
 
 class Viz:
@@ -189,8 +317,20 @@ class Viz:
     whole trace (perfect for distances, costs, heights).
     """
 
-    def __init__(self, day=None, part=None, title=None, *, year=None, every=1,
-                 max_frames=2500, rc=False, space=None, out=None, enabled=None):
+    def __init__(
+        self,
+        day=None,
+        part=None,
+        title=None,
+        *,
+        year=None,
+        every=1,
+        max_frames=2500,
+        rc=False,
+        space=None,
+        out=None,
+        enabled=None,
+    ):
         self.on = _ENV_ON if enabled is None else bool(enabled)
         day = day or os.environ.get("AOC_DAY", 0)
         part = part or os.environ.get("AOC_PART", 1)
@@ -207,12 +347,25 @@ class Viz:
             self.meta["input"] = "example"
         self.out = pathlib.Path(out or os.environ.get("AOCVIZ_DIR", "viz"))
         self._frames, self._ops = [], []
-        self._every, self._max, self._tick = max(1, int(every)), max(4, int(max_frames)), 0
+        self._every, self._max, self._tick = (
+            max(1, int(every)),
+            max(4, int(max_frames)),
+            0,
+        )
         self._dim, self._cells, self._dirty = 2, False, False
         self._auto, self._watch, self._prev = set(), None, None
         self._bars_ref, self._bars_prev, self._sort_hl = None, None, None
         self._colls, self._text = {}, None
         self._ticks, self._tick_loops = 0, set()
+        self._scans, self._scan_used, self._masks, self._alias = 0, False, {}, {}
+        self._tree_ref, self._tree_parent, self._tree_cursor = None, {}, None
+        self._temp_bars = (
+            []
+        )  # bars viz.sorted drew itself (removed when the next step starts)
+        self._list_len, self._list_ok = (
+            {},
+            set(),
+        )  # numeric lists seen growing (drawn as bars)
         if self.on:
             atexit.register(self._atexit)
 
@@ -252,15 +405,21 @@ class Viz:
                 last[(k, op[1] if k == "s" else 0)] = i
         for i, op in enumerate(ops):
             k = op[0]
-            key = ("p", op[1]) if k in ("p", "P") else (k, op[1] if k == "s" else 0) if k in ("t", "s") else None
+            key = (
+                ("p", op[1])
+                if k in ("p", "P")
+                else (k, op[1] if k == "s" else 0) if k in ("t", "s") else None
+            )
             if key is None or last[key] == i:
                 keep.append(op)
         return keep
 
     def _compact(self):
         f = self._frames
-        self._frames = [self._squash(f[i] + f[i + 1]) if i + 1 < len(f) else f[i]
-                        for i in range(0, len(f), 2)]
+        self._frames = [
+            self._squash(f[i] + f[i + 1]) if i + 1 < len(f) else f[i]
+            for i in range(0, len(f), 2)
+        ]
         self._every *= 2
 
     # ------------------------------------------------------------- scene setup
@@ -287,7 +446,10 @@ class Viz:
                 buf[y - y0][x - x0] = str(ch)[:1] or " "
             rows, origin = ["".join(r) for r in buf], [x0, y0]
         else:
-            rows = [r if isinstance(r, str) else "".join((str(c) + " ")[0] for c in r) for r in data]
+            rows = [
+                r if isinstance(r, str) else "".join((str(c) + " ")[0] for c in r)
+                for r in data
+            ]
         self.meta["grid"] = {"rows": rows, "origin": origin}
         if palette:
             self.meta["grid"]["palette"] = dict(palette)
@@ -329,7 +491,11 @@ class Viz:
         """Clear some cells, or all cell marks when called with no argument."""
         if not self.on:
             return self
-        return self._op("C") if points is None else self._op("c", None, self._flat(points, 2))
+        return (
+            self._op("C")
+            if points is None
+            else self._op("c", None, self._flat(points, 2))
+        )
 
     def set(self, p, ch):
         """Change a character of the base grid (doors opening, boxes moving, ...)."""
@@ -352,7 +518,9 @@ class Viz:
         else:
             coords = self._flat(points)
         op = ["pa" if append else "p", _id(name), _tone(tone), coords]
-        if not head:  # plain line, no glowing dot at its end (scenery: rings, borders...)
+        if (
+            not head
+        ):  # plain line, no glowing dot at its end (scenery: rings, borders...)
             op.append(0)
         return self._op(*op)
 
@@ -363,9 +531,13 @@ class Viz:
             return self
         if tone is None:
             return self._op("N", _id(name))
-        return self._op("n", _id(name), _tone(tone),
-                        None if pos is None else self._pt(pos),
-                        None if label is None else str(label))
+        return self._op(
+            "n",
+            _id(name),
+            _tone(tone),
+            None if pos is None else self._pt(pos),
+            None if label is None else str(label),
+        )
 
     def points(self, items, tone="a"):
         """Many dots: a {name: pos} dict, or a list of positions (named by index)."""
@@ -428,12 +600,18 @@ class Viz:
             self.meta["title"] = str(text)
         return self
 
-    def mark(self, where, tone="gold"):
-        """Highlight one cell or many: (row, col), complex, or a list/set of them."""
+    def mark(self, where, tone="gold", at=None):
+        """Highlight one cell or many: (row, col), complex, or a list/set of them.
+        With at=(row, col), `where` is a 2D mask (e.g. a kernel), centred there."""
         if not self.on:
             return self
+        if at is not None:
+            return self.cells(self._mask_cells(where, at), tone)
         many = isinstance(where, (list, set, frozenset)) or (
-            isinstance(where, tuple) and where and isinstance(where[0], (tuple, list, complex)))
+            isinstance(where, tuple)
+            and where
+            and isinstance(where[0], (tuple, list, complex))
+        )
         return self.cells(where, tone) if many else self.cell(where, tone)
 
     def step(self, title):
@@ -441,6 +619,89 @@ class Viz:
         if self.on:
             self._op("k", str(title))
         return self
+
+    def scan(self, center, masks, tone="teal@0.4"):
+        """A window sliding over the grid: call it where your code looks around a cell.
+        `masks` is one 2D mask or a list of them (your kernels); their non-empty
+        cells are drawn centred on `center`, with a frame around the window.
+        Called often: only some calls become frames, the others return at once."""
+        if not self.on:
+            return self
+        self._scans += 1
+        if self._scans % (self._every * 4):  # frames get sparser as the replay grows
+            return self
+        if getattr(
+            self, "_cursor", False
+        ):  # the window shows where we are: no row line needed
+            self.path("cursor", None)
+            self._cursor = False
+        cells = self._mask_cells(masks, center)
+        self._op("o", _tone(tone), self._flat(cells, 2))
+        rows = [q[0] for q in cells] or [0]
+        cols = [q[1] for q in cells] or [0]
+        r0, r1, c0, c1 = (
+            min(rows) - 0.5,
+            max(rows) + 0.5,
+            min(cols) - 0.5,
+            max(cols) + 0.5,
+        )
+        frame = [
+            (r0, c0),
+            (r0, c1),
+            (r1, c1),
+            (r1, c0),
+            (r0, c0),
+        ]  # in (row, col) like the cells
+        self.path(
+            "window",
+            frame if self.rc else [(c, r) for r, c in frame],
+            "ivory@0.55",
+            head=False,
+        )
+        self._scan_used = True
+        where = (
+            tuple(center)
+            if not isinstance(center, complex)
+            else (center.real, center.imag)
+        )
+        self._snapshot(
+            sys._getframe(1).f_locals,
+            self._scans - 1,
+            where,
+            None,
+            caption=f"Window on {where}"
+            + (
+                f" · {len(_as_masks(masks))} masks" if len(_as_masks(masks)) > 1 else ""
+            ),
+        )
+        return self
+
+    def _mask_cells(self, masks, center):
+        """Cells covered by the mask(s), centred on `center`, as (row, col) or (x, y) like the user gives."""
+        key = id(masks)
+        offs = self._masks.get(key)
+        if offs is None:
+            offs = set()
+            for m in _as_masks(masks):
+                rows = [list(r) for r in m]
+                h, w = len(rows), max((len(r) for r in rows), default=0)
+                offs |= {
+                    (i - h // 2, j - w // 2)
+                    for i, r in enumerate(rows)
+                    for j, v in enumerate(r)
+                    if not _empty(v)
+                }
+            offs = self._masks[key] = sorted(offs)
+        a, b = (
+            (center.real, center.imag)
+            if isinstance(center, complex)
+            else (center[0], center[1])
+        )
+        return (
+            [(a + i, b + j) for i, j in offs]
+            if self.rc
+            else [(a + j, b + i) for i, j in offs]
+        )
 
     def tick(self):
         """For loops each() can't wrap (`while queue:`): call it once per iteration.
@@ -478,7 +739,10 @@ class Viz:
         every = max(1, -(-len(matches) // self._max))
         for n, m in enumerate(matches):
             if pos is not None:
-                self.cells([pos[i] for i in range(m.start(), m.end()) if pos[i] is not None], "gold")
+                self.cells(
+                    [pos[i] for i in range(m.start(), m.end()) if pos[i] is not None],
+                    "gold",
+                )
             self.metric("matches", n + 1)
             if n % every == 0 or n == len(matches) - 1:
                 self.frame(f"Match {n + 1} / {len(matches)} · {m.group(0)[:60]}")
@@ -496,7 +760,7 @@ class Viz:
             width = max(80, min(220, int((len(text) * 1.6) ** 0.5)))
         rows, pos = [], []
         for li, line in enumerate(lines):
-            chunks = [line[j:j + width] for j in range(0, len(line), width)] or [""]
+            chunks = [line[j : j + width] for j in range(0, len(line), width)] or [""]
             for ci, chunk in enumerate(chunks):
                 r = len(rows)
                 rows.append(chunk)
@@ -524,6 +788,7 @@ class Viz:
         """
         if not self.on:
             return iterable  # zero overhead when recording is off
+        self._clear_temp_bars()
         self._op("k", _source_line(sys._getframe(1)))  # each wrapped loop = one step
         return self._each(iterable, grid, [track] if isinstance(track, str) else track)
 
@@ -534,8 +799,11 @@ class Viz:
             n = None
         step = max(1, -(-n // self._max)) if n else 1
         # looping over things already shown as bars (e.g. the top 3): light them up for good
-        spot = isinstance(iterable, (list, tuple)) and bool(iterable) and all(
-            self._bar_key(x) is not None for x in iterable[:5000])
+        spot = (
+            isinstance(iterable, (list, tuple))
+            and bool(iterable)
+            and all(self._bar_key(x) is not None for x in iterable[:5000])
+        )
         self._loop_hl = None
         i, item, started = -1, None, False
         for i, item in enumerate(iterable):
@@ -552,6 +820,10 @@ class Viz:
         if getattr(self, "_cursor", False):  # nor does the row cursor
             self.path("cursor", None)
             self._cursor = False
+        if self._scan_used:  # nor does the scanning window
+            self._op("o", None, [])
+            self.path("window", None)
+            self._scan_used = False
         if self._loop_hl is not None:  # the moving highlight doesn't outlive its loop
             self._op("bh", None, [self._loop_hl])
             self._loop_hl = None
@@ -568,7 +840,7 @@ class Viz:
         self._width = max(len(r) for r in rows)
         self._cursor = n == len(rows)
 
-    def _snapshot(self, f_locals, i, item, track, spot=False):
+    def _snapshot(self, f_locals, i, item, track, spot=False, caption=None):
         rows = self._watch
         if rows is not None:  # live changes to the map
             prev = self._prev
@@ -581,8 +853,12 @@ class Viz:
                     if c >= len(old) or old[c] != ch:
                         self.set((r, c) if self.rc else (c, r), ch)
             self._prev = list(rows)
-            if self._cursor:
-                ends = [(i, 0), (i, self._width - 1)] if self.rc else [(0, i), (self._width - 1, i)]
+            if self._cursor and caption is None:  # each()'s row cursor (not for scan())
+                ends = (
+                    [(i, 0), (i, self._width - 1)]
+                    if self.rc
+                    else [(0, i), (self._width - 1, i)]
+                )
                 self.path("cursor", ends, "ivory@0.45")
         for name, v in list(f_locals.items()):
             if track:
@@ -592,7 +868,27 @@ class Viz:
                 continue  # single letters are almost always loop variables
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 key, val = name, v
-            elif isinstance(v, (list, dict, set, frozenset, tuple)) or type(v).__name__ == "deque":
+                # remember v - index (or v - each coordinate of the position): always the same
+                # difference means "just the loop index, shifted" (idxx = x + 3, idxy = y + 3)
+                comps = (
+                    [item]
+                    if _is_num(item)
+                    else (
+                        [c for c in item if _is_num(c)]
+                        if isinstance(item, tuple)
+                        else []
+                    )
+                )
+                for n_, c in enumerate(comps):
+                    seen = self._alias.setdefault(key, {}).setdefault(
+                        n_ + (100 if isinstance(item, tuple) else 0), set()
+                    )
+                    if len(seen) < 3:
+                        seen.add(v - c)
+            elif (
+                isinstance(v, (list, dict, set, frozenset, tuple))
+                or type(v).__name__ == "deque"
+            ):
                 key, val = f"len({name})", len(v)
             else:
                 continue
@@ -600,6 +896,8 @@ class Viz:
             self.metric(key, val)
         self._update_bars(f_locals, track)
         self._update_cells(f_locals, track)
+        self._update_tree(f_locals, item, track)
+        self._update_screen()
         bar = self._bar_key(item)
         if spot and bar is not None:
             self._op("bh", "gold", [bar])
@@ -609,7 +907,9 @@ class Viz:
             if bar is not None:
                 self._op("bh", "ivory", [bar])
             self._loop_hl = bar
-        if getattr(self, "_cursor", False):
+        if caption is not None:
+            pass
+        elif getattr(self, "_cursor", False):
             caption = f"Row {i + 1} of {len(rows)}"
         elif isinstance(item, str):
             caption = f"Line {i + 1} · {item[:60]}"
@@ -622,18 +922,86 @@ class Viz:
         else:
             self.frame(caption)
 
+    def _frames_have_bars(self):
+        return any(op[0] == "b" for ops in self._frames for op in ops) or any(
+            op[0] == "b" for op in self._ops
+        )
+
+    def _update_screen(self):
+        """Pixel art your code prints (a CRT, a message in dots) is drawn as it appears."""
+        if _TEE is None:
+            return
+        rows, gen = _TEE.screen()
+        if not rows:
+            return
+        if gen != getattr(
+            self, "_scr_gen", None
+        ):  # a new block: start from a blank screen
+            if getattr(self, "_scr", None):
+                self.clear(list(self._scr))
+            self._scr, self._scr_gen = {}, gen
+            if self._bars_ref is not None or self._frames_have_bars():
+                self._op(
+                    "V", "space"
+                )  # the screen gets the stage, the earlier bars step aside
+        lit, dark, last = [], [], None
+        for r, row in enumerate(rows):
+            for c, ch in enumerate(row):
+                pos = (r, c) if self.rc else (c, r)
+                if ch == " " or self._scr.get(pos) == ch:
+                    if ch != " ":
+                        last = pos
+                    continue
+                self._scr[pos] = ch
+                (dark if ch == "." else lit).append(pos)
+                last = pos
+        if lit:
+            self.cells(lit, "gold")
+        if dark:
+            self.cells(dark, "ivory@0.07")
+        if last is not None and last != getattr(self, "_beam", None):
+            self.path("beam", [last], "rose")  # where the beam is now
+            self._beam = last
+        sp = getattr(self, "_sprite", None)
+        if (
+            sp is not None and last is not None
+        ):  # viz.sprite(a, b): drawn on the beam's row
+            r = last[0] if self.rc else last[1]
+            ends = [(r, sp[0]), (r, sp[1])] if self.rc else [(sp[0], r), (sp[1], r)]
+            self.path("sprite", ends, "teal@0.55", head=False)
+            self._sprite = None
+
+    def sprite(self, start, end):
+        """A span of columns on the row the printed screen's beam is on (e.g. a CRT sprite)."""
+        if self.on:
+            self._sprite = (start, end)
+        return self
+
     def _update_cells(self, f_locals, track):
         """Sets / dicts of positions become coloured cells, one colour per variable.
         A dict with numeric values is coloured by value (e.g. distances)."""
         for name, v in f_locals.items():
-            if (track and name not in track) or name.startswith("_") or not _is_coord_coll(v):
+            if (
+                (track and name not in track)
+                or name.startswith("_")
+                or not _is_coord_coll(v)
+            ):
                 continue
             entry = self._colls.get(name)
             if entry is None:
-                entry = self._colls[name] = [_COLL_TONES[len(self._colls) % len(_COLL_TONES)], {}]
+                entry = self._colls[name] = [
+                    _COLL_TONES[len(self._colls) % len(_COLL_TONES)],
+                    {},
+                ]
             tone, prev = entry
-            numeric = isinstance(v, dict) and all(_is_num(x) for _, x in zip(range(12), v.values()))
-            now = {k: (v[k] if numeric else tone) for k in v} if isinstance(v, dict) else dict.fromkeys(v, tone)
+            numeric = isinstance(v, dict) and all(
+                _is_num(x) for _, x in zip(range(12), v.values())
+            )
+            now = (
+                {k: (v[k] if numeric else tone) for k in v}
+                if isinstance(v, dict)
+                else dict.fromkeys(v, tone)
+            )
             groups = {}
             for k, t in now.items():
                 if prev.get(k) != t:
@@ -644,6 +1012,94 @@ class Viz:
             if gone:
                 self.clear(gone)
             entry[1] = now
+
+    def _clear_temp_bars(self):
+        """The bars viz.sorted drew for itself go when the next step starts."""
+        if self._temp_bars:
+            for b in self._temp_bars:
+                self._op("b", b, None)
+            self._op("bo", None)
+            self._op("V", None)
+            self._temp_bars = []
+
+    def _update_tree(self, f_locals, item, track):
+        """A tree in the variables grows on screen; the node a variable points at
+        (current_node) or the node being looped over lights up and shows its name."""
+        tree = (
+            self._tree_ref
+            if self._tree_ref is not None
+            and any(v is self._tree_ref for v in f_locals.values())
+            else None
+        )
+        if tree is None:
+            tree = next(
+                (
+                    v
+                    for n, v in f_locals.items()
+                    if (not track or n in track) and _is_tree(v)
+                ),
+                None,
+            )
+            if tree is None:
+                return
+            self._tree_ref = tree
+        known = self._tree_parent
+        for nid, node in list(tree.nodes.items()):
+            key = _id(nid)
+            if key in known:
+                continue
+            try:
+                p = tree.parent(nid)
+            except Exception:
+                p = None
+            pid = _id(getattr(p, "identifier", p)) if p is not None else None
+            known[key] = pid
+            self._op("n", key, "teal@0.9", None, str(getattr(node, "tag", nid))[:24])
+        # the cursor: the node a variable points at, or the node the loop is on
+        cur = None
+        if item is not None and _id(getattr(item, "identifier", None)) in known:
+            cur = _id(item.identifier)
+        else:
+            for name, v in f_locals.items():
+                if (
+                    v is tree
+                    or name.startswith("_")
+                    or v is None
+                    or isinstance(v, (bool, int, float, list, dict, set))
+                ):
+                    continue
+                try:
+                    k = _id(v)
+                except Exception:
+                    continue
+                if k in known:
+                    cur = k
+                    break
+        if cur != self._tree_cursor:
+            if self._tree_cursor is not None:
+                self._op(
+                    "n",
+                    self._tree_cursor,
+                    "gold" if known.get(self._tree_cursor, 0) is None else "teal@0.9",
+                    None,
+                    None,
+                )
+            if cur is not None:
+                self._op("n", cur, "ivory", None, None)
+                chain, n = [], cur  # the way from the root down to it, in gold
+                while n is not None and n not in chain:
+                    chain.append(n)
+                    n = known.get(n)
+                self._op("p", "tree path", "gold", chain[::-1])
+            else:
+                self._op("P", "tree path")
+            self._tree_cursor = cur
+        root = next((k for k, p in known.items() if p is None), None)
+        if (
+            root is not None and getattr(self, "_tree_root", None) != root
+        ):  # the root: a landmark
+            self._op("n", root, "gold", None, None)
+            self._tree_root = root
 
     def _update_bars(self, f_locals, track):
         """Draw the counting dict (number -> number) as bars, writing only what changed."""
@@ -656,15 +1112,49 @@ class Viz:
                 break
             if _is_bar_dict(v) and (cand is None or len(v) > len(cand)):
                 cand = v
+        if (
+            cand is None
+        ):  # no counting dict: a list of numbers that keeps growing (history, values...)
+            cand = self._growing_list(f_locals, track)
         if cand is None:
             return
-        prev = self._bars_prev if cand is self._bars_ref and self._bars_prev is not None else {}
+        ref, cand = cand, (dict(enumerate(cand)) if isinstance(cand, list) else cand)
+        prev = (
+            self._bars_prev
+            if ref is self._bars_ref and self._bars_prev is not None
+            else {}
+        )
         for k, val in cand.items():
             if prev.get(k, None) != val:
                 self._op("b", _id(k), _num(val))
         for k in prev.keys() - cand.keys():
             self._op("b", _id(k), None)
-        self._bars_ref, self._bars_prev = cand, dict(cand)
+        self._bars_ref, self._bars_prev = ref, dict(cand)
+
+    def _growing_list(self, f_locals, track):
+        """The biggest list of numbers that is the same object as before and has grown:
+        a list rebuilt on every line (a new object each time) never qualifies."""
+        best = None
+        for name, v in f_locals.items():
+            if (
+                (track and name not in track)
+                or not isinstance(v, list)
+                or not 3 <= len(v) <= 5000
+            ):
+                continue
+            if not (all(_is_num(x) for x in v[:12]) and _is_num(v[-1])):
+                continue
+            # by name, holding the previous object itself: comparing id()s is not enough,
+            # Python reuses a freed list's address for the next one built on the next line
+            prev = self._list_len.get(name)
+            self._list_len[name] = (v, len(v))
+            if prev is not None and prev[0] is v and len(v) > prev[1]:
+                self._list_ok.add(name)
+            elif prev is not None and prev[0] is not v:
+                self._list_ok.discard(name)  # rebuilt: not the same list any more
+            if name in self._list_ok and (best is None or len(v) > len(best)):
+                best = v
+        return best
 
     def _bar_key(self, item):
         """Which bar an item refers to: a key of the bars, or a (key, value) pair."""
@@ -681,16 +1171,36 @@ class Viz:
         return None
 
     def sorted(self, iterable, key=None, reverse=False):
-        """Drop-in for sorted(). Same result; if the items are the bars on screen
-        (keys, or (key, value) pairs), the sort becomes a step of the replay."""
+        """Drop-in for sorted(), same result, shown as a step of the replay.
+        If the items are bars already on screen (keys, or (key, value) pairs), those
+        bars move. Otherwise the items are drawn as bars of their own (their value,
+        or key(item)), on a view of their own for the length of the step."""
         items = list(iterable)
         result = sorted(items, key=key, reverse=reverse)
-        if not self.on:
+        if not self.on or not items:
             return result
         bars = [self._bar_key(it) for it in items]
-        if not items or any(b is None for b in bars):
-            return result
-        self._op("k", _source_line(sys._getframe(1)))
+        title = _source_line(sys._getframe(1))
+        if any(b is None for b in bars):
+            heights = [key(it) if key else it for it in items]
+            if len(items) > 2000 or not all(_is_num(h) for h in heights):
+                return result  # nothing to draw as bars (or far too many)
+            self._clear_temp_bars()
+            names = [str(getattr(it, "tag", it)) for it in items]
+            bars = (
+                names
+                if len(set(names)) == len(names)
+                else [f"#{i}" for i in range(len(items))]
+            )
+            self._op("k", title)
+            self._op("V", "bars")  # this step shows only the bars
+            for b, h in zip(bars, heights):
+                self._op("b", b, _num(h))
+            self._op("bo", list(bars))  # start in the order you gave them
+            self._temp_bars = list(bars)
+            self.frame(f"{len(items)} values to sort")
+        else:
+            self._op("k", title)
         # Python's sort is stable, so any stable sort gives the same order:
         # replay a bottom-up merge sort, one frame every few placements.
         vals = [key(it) if key else it for it in items]
@@ -706,14 +1216,20 @@ class Viz:
                 mid, hi = min(lo + width, n), min(lo + 2 * width, n)
                 left, right, merged, a, b = order[lo:mid], order[mid:hi], [], 0, 0
                 while a < len(left) or b < len(right):
-                    if b >= len(right) or (a < len(left) and keep_left(left[a], right[b])):
-                        merged.append(left[a]); a += 1
+                    if b >= len(right) or (
+                        a < len(left) and keep_left(left[a], right[b])
+                    ):
+                        merged.append(left[a])
+                        a += 1
                     else:
-                        merged.append(right[b]); b += 1
+                        merged.append(right[b])
+                        b += 1
                     done += 1
                     if done % every == 0:
                         now = order[:lo] + merged + left[a:] + right[b:] + order[hi:]
-                        self._sort_frame([bars[i] for i in now], bars[merged[-1]], done, total)
+                        self._sort_frame(
+                            [bars[i] for i in now], bars[merged[-1]], done, total
+                        )
                 order[lo:hi] = merged
             width *= 2
         self._sort_frame([bars[i] for i in order], None, total, total)
@@ -726,7 +1242,9 @@ class Viz:
             self._op("bh", "ivory", [placed])
         self._sort_hl = placed
         self._op("bo", order)
-        self.frame("Sorted" if placed is None else f"Sorting · {min(done, total)} / {total}")
+        self.frame(
+            "Sorted" if placed is None else f"Sorting · {min(done, total)} / {total}"
+        )
 
     def _prune_metrics(self, frames):
         """Auto metrics: drop the constant ones, keep the 4 that vary most."""
@@ -741,6 +1259,8 @@ class Viz:
         def useful(k, v):
             if len(set(v)) < 2:
                 return False  # constant
+            if any(len(d) == 1 for d in self._alias.get(k, {}).values()):
+                return False  # always the loop index plus a constant (idxx = x + 3)
             if k.startswith("len("):  # sizes: only collections that keep growing
                 return all(b >= a for a, b in zip(v, v[1:]))
             # numbers that zig-zag all the time are positions/indices, not results
@@ -748,9 +1268,13 @@ class Viz:
             flips = sum(1 for x, y in zip(d, d[1:]) if (x > 0) != (y > 0))
             return flips <= 0.3 * max(1, len(d) - 1)
 
-        keep = sorted((k for k, v in seq.items() if useful(k, v)), key=lambda k: -len(set(seq[k])))[:4]
+        keep = sorted(
+            (k for k, v in seq.items() if useful(k, v)), key=lambda k: -len(set(seq[k]))
+        )[:4]
         drop = self._auto - set(keep)
-        return [[op for op in ops if not (op[0] == "s" and op[1] in drop)] for ops in frames]
+        return [
+            [op for op in ops if not (op[0] == "s" and op[1] in drop)] for ops in frames
+        ]
 
     # ------------------------------------------------------------------ output
     def save(self, path=None):
@@ -758,18 +1282,41 @@ class Viz:
             return None
         frames = self._prune_metrics(self._frames + ([self._ops] if self._ops else []))
         doc = dict(self.meta)
+        if (
+            self._tree_parent and "graph" not in doc
+        ):  # a tree seen in the variables: lay it out once, in full
+            par = self._tree_parent
+            doc["graph"] = {
+                "nodes": list(par),
+                "edges": [[p, c] for c, p in par.items() if p is not None],
+                "pos": _radial_layout(par),
+                "reveal": True,
+            }
+            doc["space"] = "graph"
         if "answer" not in doc and _TEE is not None and _TEE.last:
-            doc["answer"] = _TEE.last[:40]
+            if _TEE.art_on:  # the output ends on pixel art: the screen is the answer
+                doc["answer"] = _TEE.text[:40] if _TEE.text else "on screen ↑"
+            else:
+                doc["answer"] = _TEE.last[:40]
         if "space" not in doc:
-            doc["space"] = ("graph" if "graph" in doc else
-                            "grid" if ("grid" in doc or self._cells) else "plane")
+            doc["space"] = (
+                "graph"
+                if "graph" in doc
+                else "grid" if ("grid" in doc or self._cells) else "plane"
+            )
         if self._dim == 3:
             doc["dim"] = 3
         doc["frames"] = frames
         suffix = "-ex" if doc.get("input") == "example" else ""
-        path = pathlib.Path(path) if path else self.out / f"day{doc['day']:02d}-{doc['part']}{suffix}.json"
+        path = (
+            pathlib.Path(path)
+            if path
+            else self.out / f"day{doc['day']:02d}-{doc['part']}{suffix}.json"
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(doc, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        path.write_text(
+            json.dumps(doc, separators=(",", ":"), ensure_ascii=False), encoding="utf-8"
+        )
         self._dirty = False
         print(f"aocviz: {path} ({len(frames)} frames)", file=sys.stderr)
         return path
@@ -782,10 +1329,10 @@ class Viz:
                 print(f"aocviz: could not save trace: {e}", file=sys.stderr)
 
 
-
 # The ready-made instance: `from aocviz import viz`. Tuples are (row, col),
 # like lines[row][col]. Year/day/part come from `aoc run`.
 viz = Viz(rc=True)
+
 
 # ---------------------------------------------------------------------- CLI
 def build(directory="viz", out=None, focus=None):
@@ -801,14 +1348,25 @@ def build(directory="viz", out=None, focus=None):
     viewer = (_HERE / "viewer.html").read_text(encoding="utf-8")
     if _DATA_SLOT not in viewer:
         sys.exit("aocviz: viewer.html is missing its data slot")
-    blob = json.dumps(traces, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
+    blob = json.dumps(traces, separators=(",", ":"), ensure_ascii=False).replace(
+        "</", "<\\/"
+    )
     html = viewer.replace(_DATA_SLOT, _DATA_SLOT.replace("[]", blob), 1)
-    if focus:  # which replay to show first, e.g. "d5p1" (beats the #hash kept across reloads)
-        html = html.replace("<head>", f"<head><script>window.AOCVIZ_FOCUS={json.dumps(focus)};</script>", 1)
+    if (
+        focus
+    ):  # which replay to show first, e.g. "d5p1" (beats the #hash kept across reloads)
+        html = html.replace(
+            "<head>",
+            f"<head><script>window.AOCVIZ_FOCUS={json.dumps(focus)};</script>",
+            1,
+        )
     out = pathlib.Path(out) if out else d / "index.html"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
-    print(f"aocviz: {out} ({len(traces)} trace{'s' * (len(traces) != 1)})", file=sys.stderr)
+    print(
+        f"aocviz: {out} ({len(traces)} trace{'s' * (len(traces) != 1)})",
+        file=sys.stderr,
+    )
     return out
 
 
@@ -826,8 +1384,11 @@ def _demo(directory="viz-demo"):
     stack, g[1][1] = [(1, 1)], "."
     while stack:
         x, y = stack[-1]
-        nb = [(x + dx, y + dy, dx, dy) for dx, dy in ((2, 0), (-2, 0), (0, 2), (0, -2))
-              if 0 < x + dx < W - 1 and 0 < y + dy < H - 1 and g[y + dy][x + dx] == "#"]
+        nb = [
+            (x + dx, y + dy, dx, dy)
+            for dx, dy in ((2, 0), (-2, 0), (0, 2), (0, -2))
+            if 0 < x + dx < W - 1 and 0 < y + dy < H - 1 and g[y + dy][x + dx] == "#"
+        ]
         if not nb:
             stack.pop()
             continue
@@ -836,7 +1397,9 @@ def _demo(directory="viz-demo"):
         stack.append((nx, ny))
     for _ in range(90):  # a few loops make the heat map prettier
         x, y = rnd.randrange(1, W - 1), rnd.randrange(1, H - 1)
-        if g[y][x] == "#" and ((g[y][x - 1] == g[y][x + 1] == ".") or (g[y - 1][x] == g[y + 1][x] == ".")):
+        if g[y][x] == "#" and (
+            (g[y][x - 1] == g[y][x + 1] == ".") or (g[y - 1][x] == g[y + 1][x] == ".")
+        ):
             g[y][x] = "."
     start, goal = (1, 1), (W - 2, H - 2)
     v = Viz(1, 1, "The Labyrinth", year="Demo", out=directory)
@@ -888,10 +1451,15 @@ def _demo(directory="viz-demo"):
     v.save()
 
     # 3 — Dijkstra on an auto-laid-out graph
-    names = sorted({"".join(rnd.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(3)) for _ in range(70)})
+    names = sorted(
+        {
+            "".join(rnd.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(3))
+            for _ in range(70)
+        }
+    )
     edges = {}
     for i, a in enumerate(names):
-        for b in rnd.sample(names[max(0, i - 6):i + 7], 3):
+        for b in rnd.sample(names[max(0, i - 6) : i + 7], 3):
             if a != b:
                 edges[tuple(sorted((a, b)))] = rnd.randint(1, 9)
     adj = {n: [] for n in names}
@@ -914,7 +1482,9 @@ def _demo(directory="viz-demo"):
                 best[nb], prev[nb] = d + w, u
                 heapq.heappush(pq, (d + w, nb))
                 v.edge(u, nb, "teal@0.5")
-        v.metric("settled", len(done)).metric("distance", d).frame(f"Settled {u} at distance {d}")
+        v.metric("settled", len(done)).metric("distance", d).frame(
+            f"Settled {u} at distance {d}"
+        )
     far = max(best, key=best.get)
     chain = [far]
     while chain[-1] != src:
@@ -925,11 +1495,23 @@ def _demo(directory="viz-demo"):
     v.save()
 
     # 4 — greedy tour through a 3D point cloud
-    centers = [(rnd.uniform(-60, 60), rnd.uniform(-60, 60), rnd.uniform(-60, 60)) for _ in range(5)]
+    centers = [
+        (rnd.uniform(-60, 60), rnd.uniform(-60, 60), rnd.uniform(-60, 60))
+        for _ in range(5)
+    ]
     pts = []
     for ci, (cx, cy, cz) in enumerate(centers):
         for _ in range(45):
-            pts.append(((cx + rnd.gauss(0, 12), cy + rnd.gauss(0, 12), cz + rnd.gauss(0, 12)), "abcde"[ci]))
+            pts.append(
+                (
+                    (
+                        cx + rnd.gauss(0, 12),
+                        cy + rnd.gauss(0, 12),
+                        cz + rnd.gauss(0, 12),
+                    ),
+                    "abcde"[ci],
+                )
+            )
     v = Viz(4, 1, "Constellation Tour", year="Demo", out=directory)
     for i, (p, t) in enumerate(pts):
         v.point(i, p, t + "@0.85")
@@ -942,7 +1524,9 @@ def _demo(directory="viz-demo"):
         left.discard(nxt)
         cur = nxt
         tour.append(pts[cur][0])
-        v.path("tour", [pts[cur][0]], "ivory", append=True).metric("tour length", total).frame("Greedy nearest-neighbour tour")
+        v.path("tour", [pts[cur][0]], "ivory", append=True).metric(
+            "tour length", total
+        ).frame("Greedy nearest-neighbour tour")
     v.answer(round(total))
     v.save()
     return directory
@@ -950,10 +1534,15 @@ def _demo(directory="viz-demo"):
 
 def main(argv=None):
     import argparse
-    ap = argparse.ArgumentParser(prog="aocviz", description="Build and open Advent of Code replays.")
+
+    ap = argparse.ArgumentParser(
+        prog="aocviz", description="Build and open Advent of Code replays."
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, hlp in (("build", "write DIR/index.html with every trace embedded"),
-                      ("open", "build, then open it in your browser")):
+    for name, hlp in (
+        ("build", "write DIR/index.html with every trace embedded"),
+        ("open", "build, then open it in your browser"),
+    ):
         s = sub.add_parser(name, help=hlp)
         s.add_argument("dir", nargs="?", default=os.environ.get("AOCVIZ_DIR", "viz"))
     sub.add_parser("demo", help="generate demo traces (no puzzles) and open them")

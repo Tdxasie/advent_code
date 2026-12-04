@@ -116,7 +116,7 @@ for k, v in viz.each(top):              # the 3 winners turn gold
     tot *= k
 ```
 
-Same result as `sorted()`, guaranteed. It animates only when the items are bars already on screen (the keys, or `(key, value)` pairs). Otherwise it's a plain `sorted()`.
+Same result as `sorted()`, guaranteed. If the items are bars already on screen (the keys, or `(key, value)` pairs), those bars move. Otherwise numbers (or `key(item)`) are drawn as bars of their own, on a view of their own for that step: `viz.sorted([d.weight() for d in tree.all_nodes()])` works too. On the last frame, the bar equal to the answer turns gold.
 
 ### `viz.finditer(...)`: regex matches lighting up
 
@@ -149,7 +149,32 @@ for x in viz.each(range(len(lines))):
             viz.mark([(x, y), (x, y + 1)], "teal")    # several cells, another colour
 ```
 
+With a mask: `viz.mark(kernel, at=(x, y))` highlights the mask's non-empty cells, centred on `(x, y)`.
+
 Colours: `gold` (default), `teal`, `rose`, `violet`, `sky`, `moss`, `ivory`, `#hex`, `"teal@0.4"` (transparent), or a **number** (mapped onto a colour scale across the whole replay).
+
+### `viz.scan(...)`: a window sliding over the grid (masks, kernels, convolutions)
+
+```python
+for x in viz.each(range(nb_cols), grid=lines[3:-3]):
+    for y in range(nb_lines):
+        viz.scan((x, y), kernels)               # the masks, centred on (x, y), with a frame
+        ...
+            if matches:
+                viz.mark(kernel, at=(x, y))     # that mask stays, in gold, where it matched
+```
+
+`kernels` can be one 2D mask or a list of them. Empty cells (`"\x00"`, `""`, `" "`, `"."`, `0`, `None`) are left out. Only some calls become frames, so a call per cell stays cheap. Colour of the window: `viz.scan(..., tone="rose@0.4")`.
+
+### `viz.sprite(a, b)`: a span on the printed screen's beam row
+
+When your code prints pixel art (rows of `#` and `.`, like a CRT), the screen is drawn on its own as it's printed, with the beam in rose. `sprite` adds a span of columns on the row the beam is on:
+
+```python
+for cycle, val in viz.each(enumerate(reg_vals)):
+    viz.sprite(val - 1, val + 1)     # columns val-1 to val+1, on the beam's row
+    print(pixel, end="")
+```
 
 ### `viz.step(...)`: start a step by hand
 
@@ -167,10 +192,13 @@ ranges = merge(ranges)
 | `lines` shaped like a grid | the map + the current row + `lines[i] = ...` changes shown live |
 | `tot`, `res`, `count`… | live metrics (large charts when there's no map) |
 | `counts = {3: 12, 7: 4}` (number → number) | bars |
+| `X_values = [1, 1, 4, ...]` a list of numbers that keeps growing (`append`) | bars, index → value (a list rebuilt on every line doesn't count) |
 | `seen = {(r, c), ...}` / `dist = {(r, c): 4}` | coloured cells (by value for numbers) |
-| the last `print(...)` | the answer, shown at the end |
+| a tree (`treelib.Tree`, or anything with `.nodes`, `.parent()`, `.root`) | drawn radially as it grows; the node a variable points at (`current_node`) lights up, with the path to it from the root in gold |
+| printed pixel art (rows of `#` / `.`, any prefix ignored) | drawn as a screen while it prints, with the beam; earlier bars step aside |
+| the last `print(...)` | the answer, shown at the end (if the output ends on pixel art: the last printed line with a digit in it) |
 
-Ignored: single-letter names, values that never change, and numbers that zigzag constantly (positions, indices).
+Ignored: single-letter names, values that never change, numbers that zigzag constantly (positions, indices), and numbers that are always the loop index plus a constant (`idxx = x + 3`).
 
 ### When it guesses wrong
 
@@ -183,4 +211,3 @@ viz.title("Guard Gallivant")                      # name the replay (default: "D
 ```
 
 `AOCVIZ=0` turns everything off: `each`, `sorted` and `finditer` then return your data unchanged.
-
