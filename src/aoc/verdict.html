@@ -71,6 +71,20 @@
     $('.v-note').textContent = V.text || '';
   }
 
+  // a synthesized chime: a bell arpeggio for a star, two low notes for a miss (browsers may mute it until a click)
+  if (good || V.status === 'wrong') try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)(), notes = good ? [523.25, 659.25, 783.99, 1046.5, 1318.5] : [233.08, 196];
+    notes.forEach((f, i) => {
+      const t = ac.currentTime + 0.35 + i * (good ? 0.11 : 0.24);
+      for (const [mult, vol, len] of good ? [[1, 0.16, 1.9], [2.76, 0.04, 0.6], [5.4, 0.015, 0.3]] : [[1, 0.11, 0.9]]) {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = good ? 'sine' : 'triangle'; o.frequency.value = f * mult;
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+        o.connect(g).connect(ac.destination); o.start(t); o.stop(t + len + 0.1);
+      }
+    });
+  } catch (e) {}
+
   root.hidden = false;
   requestAnimationFrame(() => { root.classList.add('on'); card.classList.add('in'); $('.v-title').classList.add('in'); });
 

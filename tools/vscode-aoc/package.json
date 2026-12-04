@@ -1,0 +1,122 @@
+{
+  "name": "aoc-helper",
+  "displayName": "AoC helper",
+  "description": "Advent of Code cockpit: calendar, layout, puzzle and replay tabs, one-key run and submit.",
+  "version": "0.7.0",
+  "publisher": "pierre",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "workspaceContains:src/aocviz/viewer.html"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "aoc.run",
+        "title": "AoC: Run on the real input"
+      },
+      {
+        "command": "aoc.runExample",
+        "title": "AoC: Run on the example"
+      },
+      {
+        "command": "aoc.submit",
+        "title": "AoC: Submit the last answer"
+      },
+      {
+        "command": "aoc.part2",
+        "title": "AoC: Start part two"
+      },
+      {
+        "command": "aoc.newDay",
+        "title": "AoC: New day"
+      },
+      {
+        "command": "aoc.openDay",
+        "title": "AoC: Open a day"
+      },
+      {
+        "command": "aoc.puzzle",
+        "title": "AoC: Show the puzzle"
+      },
+      {
+        "command": "aoc.replays",
+        "title": "AoC: Show the replays"
+      },
+      {
+        "command": "aoc.toggleRunOnSave",
+        "title": "AoC: Toggle run-on-save (example)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "aoc.runExample",
+        "key": "ctrl+shift+alt+e"
+      },
+      {
+        "command": "aoc.run",
+        "key": "ctrl+shift+alt+r"
+      },
+      {
+        "command": "aoc.submit",
+        "key": "ctrl+shift+alt+s"
+      },
+      {
+        "command": "aoc.puzzle",
+        "key": "ctrl+shift+alt+p"
+      },
+      {
+        "command": "aoc.replays",
+        "key": "ctrl+shift+alt+v"
+      },
+      {
+        "command": "aoc.part2",
+        "key": "ctrl+shift+alt+2"
+      },
+      {
+        "command": "aoc.newDay",
+        "key": "ctrl+shift+alt+n"
+      },
+      {
+        "command": "aoc.openDay",
+        "key": "ctrl+shift+alt+o"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "aoc",
+          "title": "Advent of Code",
+          "icon": "media/star.svg"
+        }
+      ]
+    },
+    "views": {
+      "aoc": [
+        {
+          "type": "webview",
+          "id": "aoc.calendar",
+          "name": "Calendar"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "AoC helper",
+      "properties": {
+        "aoc.command": {
+          "type": "string",
+          "default": "uv run aoc",
+          "description": "How to call the aoc CLI in the terminal."
+        },
+        "aoc.runOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run the example every time a solution or ex.txt is saved."
+        }
+      }
+    }
+  }
+}

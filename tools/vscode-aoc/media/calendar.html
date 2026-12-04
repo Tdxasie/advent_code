@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0d0e12;--tile:#15171d;--fg:#ece6d9;--dim:#8a8478;--hair:rgba(236,230,217,.12);--gold:#d9b56c;--gold2:#ffe6a8;--rose:#d9827c;
+  --serif:"Cormorant Garamond","Iowan Old Style",Georgia,serif;--mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:radial-gradient(ellipse at 50% -10%,#1b1a1f 0%,var(--bg) 60%);color:var(--fg);font-family:var(--mono);overflow-x:hidden}
+#snow,#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#fx{z-index:5}
+main{position:relative;padding:22px 18px 28px}
+.eyebrow{font-size:9.5px;letter-spacing:.32em;text-transform:uppercase;color:var(--dim)}
+.yearrow{display:flex;align-items:center;gap:10px;margin:8px 0 6px}
+.year{font:500 56px/1 var(--serif);letter-spacing:.01em}
+.arrow{background:none;border:0;color:var(--dim);font:400 30px/1 var(--serif);cursor:pointer;padding:0 4px;transition:color .2s,transform .2s}
+.arrow:hover{color:var(--gold);transform:scale(1.15)}
+.arrow:disabled{opacity:.15;cursor:default;transform:none}
+.sync{margin-left:auto;background:none;border:1px solid var(--hair);border-radius:999px;color:var(--dim);font:500 8.5px var(--mono);letter-spacing:.25em;text-transform:uppercase;padding:6px 9px;cursor:pointer}
+.sync:hover{color:var(--fg);border-color:var(--dim)}
+.sync.spin{animation:breathe 1s ease-in-out infinite}
+.bar{height:3px;border-radius:2px;background:var(--hair);margin-top:14px;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,#b08a43,var(--gold2));box-shadow:0 0 10px rgba(255,230,168,.6);transition:width 1s ease}
+.grid.g25{grid-template-columns:repeat(5,1fr);gap:7px}
+.grid.g25 .tile{border-radius:9px}
+.grid.g25 .tile .n{font-size:21px}
+.grid.g25 .tile .s{font-size:8px;letter-spacing:.15em;margin-top:3px}
+.grid.g25 .tile.fresh::after{display:none}
+#grid{transition:opacity .25s ease}
+#grid.swap{opacity:0}
+.tally{font:italic 400 18px var(--serif);color:var(--dim)}
+.tally b{font:500 18px var(--mono);color:var(--gold);font-style:normal;text-shadow:0 0 12px rgba(217,181,108,.5)}
+.clock{margin:22px 0 20px;padding:16px 0;border-top:1px solid var(--hair);border-bottom:1px solid var(--hair)}
+.clock .t{font:500 40px/1 var(--serif);font-variant-numeric:tabular-nums lining-nums;margin-top:8px;letter-spacing:.02em}
+.clock .t.soon{color:var(--gold);text-shadow:0 0 18px rgba(217,181,108,.6);animation:breathe 1.6s ease-in-out infinite}
+@keyframes breathe{50%{opacity:.65}}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;perspective:800px}
+.tile{position:relative;aspect-ratio:1;border-radius:12px;background:var(--tile);border:1px solid var(--hair);cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;transition:transform .25s ease,border-color .25s,box-shadow .25s;
+  transform-style:preserve-3d}
+.tile:hover{transform:translateY(-3px);border-color:rgba(236,230,217,.3)}
+.tile .n{font:500 30px/1 var(--serif)}
+.tile .s{margin-top:6px;font-size:11px;letter-spacing:.25em;color:#3a3a42}
+.tile .s i{font-style:normal}
+.tile .s i.on{color:var(--gold);text-shadow:0 0 8px rgba(217,181,108,.8)}
+/* hover a started day: it splits into its two parts, I and II */
+.halves{position:absolute;inset:0;display:flex;border-radius:inherit;overflow:hidden;opacity:0;transition:opacity .18s ease}
+.tile:hover .halves{opacity:1}
+.half{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  background:rgba(16,17,22,.96);color:var(--dim);transition:background .18s,color .18s}
+.tile:has(.halves) > .n,.tile:has(.halves) > .s{transition:opacity .18s}
+.tile:has(.halves):hover > .n,.tile:has(.halves):hover > .s{opacity:0}
+.half.won{background:rgba(33,28,18,.97)}
+.half + .half{border-left:1px solid var(--hair)}
+.half .lbl{font:500 22px/1 var(--serif);color:var(--fg)}
+.half .st{font-size:10px;color:#3a3a42}
+.half .st.on{color:var(--gold);text-shadow:0 0 8px rgba(217,181,108,.8)}
+.half .sub{font:500 7.5px var(--mono);letter-spacing:.22em;text-transform:uppercase}
+.half:hover{background:rgba(52,42,22,.97);color:var(--gold2)}
+.half:hover .lbl{color:var(--gold2)}
+.half.off{cursor:not-allowed}
+.half.off .lbl{color:var(--dim);opacity:.5}
+.half.off:hover{background:rgba(16,17,22,.96);color:var(--dim)}
+.half.off:hover .lbl{color:var(--dim)}
+.grid.g25 .half .lbl{font-size:15px}
+.grid.g25 .half .sub,.grid.g25 .half .st{display:none}
+.tile.locked{cursor:default;opacity:.38}
+.tile.locked:hover{transform:none}
+.tile.locked .n{color:var(--dim)}
+.tile.fresh{border-style:dashed}
+.tile.fresh::after{content:"start";position:absolute;bottom:8px;font-size:8.5px;letter-spacing:.3em;text-transform:uppercase;color:var(--dim)}
+.tile.fresh .s{display:none}
+.tile.full{border-color:rgba(217,181,108,.55);box-shadow:0 0 0 1px rgba(217,181,108,.15),0 0 22px rgba(217,181,108,.18) inset;
+  background:linear-gradient(120deg,#17161a 0%,#1f1b14 45%,#2a2213 50%,#1f1b14 55%,#17161a 100%);background-size:300% 100%;animation:shimmer 6s linear infinite}
+.tile.full .n{color:var(--gold2)}
+@keyframes shimmer{from{background-position:100% 0}to{background-position:-200% 0}}
+.tile.current::before{content:"";position:absolute;inset:-4px;border-radius:15px;border:1px solid var(--gold);opacity:.7;animation:ring 2.4s ease-in-out infinite}
+@keyframes ring{50%{inset:-7px;opacity:.15}}
+.tile.next{opacity:.6}
+.tile.next .n{color:var(--fg)}
+.tile.shake{animation:shake .45s ease}
+@keyframes shake{20%,60%{transform:translateX(-5px)}40%,80%{transform:translateX(5px)}}
+.tile.flip{animation:flip 1.1s cubic-bezier(.3,1.3,.5,1)}
+@keyframes flip{0%{transform:rotateY(0)}45%{transform:rotateY(90deg);box-shadow:0 0 40px rgba(255,230,168,.9)}100%{transform:rotateY(0)}}
+.pop{animation:pop .9s cubic-bezier(.2,1.8,.4,1)}
+@keyframes pop{0%{transform:scale(0)}60%{transform:scale(1.9)}100%{transform:scale(1)}}
+.actions{margin-top:24px;padding-top:18px;border-top:1px solid var(--hair);display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.act{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 11px;border-radius:9px;
+  background:var(--tile);border:1px solid var(--hair);color:var(--fg);font:500 9.5px var(--mono);letter-spacing:.16em;text-transform:uppercase;cursor:pointer;
+  transition:border-color .2s,transform .15s,background .2s;text-align:left}
+.act:hover{border-color:rgba(236,230,217,.35);transform:translateY(-1px)}
+.act:active{transform:translateY(1px)}
+.act kbd{font:500 9px var(--mono);color:var(--dim);border:1px solid var(--hair);border-radius:4px;padding:2px 5px;letter-spacing:0}
+.act.wide{grid-column:1/3}
+.act.primary{border-color:rgba(217,181,108,.6);background:linear-gradient(120deg,#1d1a14,#2a2213 50%,#1d1a14);background-size:250% 100%;animation:shimmer 5s linear infinite;color:var(--gold2)}
+.act.primary .ans{font:500 12px var(--mono);letter-spacing:.04em;color:var(--gold);text-transform:none;margin-left:6px;text-shadow:0 0 10px rgba(217,181,108,.6)}
+.act.idle{opacity:.45}
+.act.hidden{display:none}
+.act .ripple{position:absolute;border-radius:50%;background:rgba(255,230,168,.35);transform:scale(0);animation:ripple .6s ease-out forwards;pointer-events:none}
+@keyframes ripple{to{transform:scale(4);opacity:0}}
+.foot{margin-top:22px;font-size:9.5px;letter-spacing:.22em;text-transform:uppercase;color:#4b4e58;text-align:center}
+</style>
+</head>
+<body>
+<canvas id="snow"></canvas>
+<canvas id="fx"></canvas>
+<main>
+  <div class="eyebrow">Advent of Code</div>
+  <div class="yearrow"><button class="arrow" id="prev" title="Previous year">‹</button><div class="year" id="year">&nbsp;</div><button class="arrow" id="nextyear" title="Next year">›</button><button class="sync" id="sync" title="Read your stars on adventofcode.com">sync</button></div>
+  <div class="tally" id="tally">&nbsp;</div>
+  <div class="clock" id="clockbox"><div class="eyebrow" id="clocklabel">&nbsp;</div><div class="t" id="clock">&nbsp;</div></div>
+  <div class="grid" id="grid"></div>
+  <div class="actions" id="actions">
+    <button class="act" data-cmd="aoc.runExample"><span>Example</span><kbd>E</kbd></button>
+    <button class="act" data-cmd="aoc.run"><span>Input</span><kbd>R</kbd></button>
+    <button class="act wide" id="submit" data-cmd="aoc.submit"><span>Submit<span class="ans" id="ans"></span></span><kbd>S</kbd></button>
+    <button class="act wide" id="part2" data-cmd="aoc.part2"><span>Start part two</span><kbd>2</kbd></button>
+    <button class="act" data-cmd="aoc.puzzle"><span>Puzzle</span><kbd>P</kbd></button>
+    <button class="act" data-cmd="aoc.replays"><span>Replays</span><kbd>V</kbd></button>
+    <button class="act" data-cmd="aoc.newDay"><span>New day</span><kbd>N</kbd></button>
+    <button class="act" data-cmd="aoc.openDay"><span>Open day</span><kbd>O</kbd></button>
+  </div>
+  <div class="foot">hover a day: I or II · ctrl+shift+alt + key</div>
+</main>
+<script>
+const vsc = acquireVsCodeApi();
+const $ = s => document.querySelector(s);
+let data = null, skew = 0;  // skew: extension clock - page clock
+
+// ---------------------------------------------------------------- render
+function render() {
+  if (!data) return;
+  $('#year').textContent = data.year;
+  const i = data.years.indexOf(data.year);
+  $('#prev').disabled = i <= 0; $('#nextyear').disabled = i >= data.years.length - 1;
+  $('#grid').classList.toggle('g25', data.days.length > 12);
+  $('#sync').classList.remove('spin');
+  const a = data.actions || {};
+  $('#ans').textContent = a.answer ? a.answer : '';
+  $('#submit').className = 'act wide ' + (a.answer ? 'primary' : 'idle');
+  $('#part2').classList.toggle('hidden', !a.part2);
+  const got = data.days.reduce((n, d) => n + d.stars, 0);
+  $('#tally').innerHTML = `<b>★ ${got}</b> of ${data.days.length * 2} stars`;
+  $('#grid').innerHTML = data.days.map(d => {
+    const cls = ['tile',
+      !d.open ? 'locked' : !d.exists && !d.stars ? 'fresh' : '',  // solved elsewhere: show the stars, not "start"
+      d.stars === 2 ? 'full' : '',
+      data.current === d.day ? 'current' : '',
+      data.next && data.next.day === d.day ? 'next' : ''].filter(Boolean).join(' ');
+    return `<div class="${cls}" data-day="${d.day}"><div class="n">${d.day}</div>` +
+      `<div class="s"><i class="${d.stars >= 1 ? 'on' : ''}">★</i><i class="${d.stars >= 2 ? 'on' : ''}">★</i></div>` +
+      (d.open && d.exists ? halves(d) : '') + `</div>`;
+  }).join('');
+  tick();
+}
+function tick() {
+  if (!data) return;
+  const box = $('#clockbox');
+  if (!data.next) {  // a past (or finished) event: progress instead of a countdown
+    const got = data.days.reduce((n, d) => n + d.stars, 0), max = data.days.length * 2;
+    $('#clocklabel').textContent = got === max ? 'Every star collected' : 'Stars collected';
+    $('#clock').innerHTML = `${got}<span style="color:var(--dim);font-size:.55em"> / ${max}</span><div class="bar"><i style="width:${100 * got / max}%"></i></div>`;
+    $('#clock').className = 't' + (got === max ? ' soon' : '');
+    return;
+  }
+  const left = Math.max(0, data.next.at - (Date.now() + skew)), s = Math.floor(left / 1000);
+  $('#clocklabel').textContent = `Day ${data.next.day} opens in`;
+  $('#clock').textContent = `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  $('#clock').className = 't' + (s < 600 ? ' soon' : '');  // the last ten minutes glow
+}
+setInterval(tick, 1000);
+
+function goYear(step) {
+  const i = data.years.indexOf(data.year), y = data.years[i + step];
+  if (y === undefined) return;
+  $('#grid').classList.add('swap');
+  setTimeout(() => { vsc.postMessage({ type: 'year', year: y }); setTimeout(() => $('#grid').classList.remove('swap'), 60); }, 200);
+}
+$('#prev').onclick = () => goYear(-1);
+$('#nextyear').onclick = () => goYear(1);
+$('#actions').addEventListener('click', e => {
+  const b = e.target.closest('.act'); if (!b) return;
+  const r = b.getBoundingClientRect(), dot = document.createElement('i'), size = Math.max(r.width, r.height) / 2;
+  dot.className = 'ripple';
+  Object.assign(dot.style, { width: size + 'px', height: size + 'px', left: (e.clientX - r.left - size / 2) + 'px', top: (e.clientY - r.top - size / 2) + 'px' });
+  b.appendChild(dot); setTimeout(() => dot.remove(), 650);
+  vsc.postMessage({ type: 'cmd', id: b.dataset.cmd });
+});
+$('#sync').onclick = () => { $('#sync').classList.add('spin'); vsc.postMessage({ type: 'sync' }); };
+// the two halves of a started day: what clicking each one does
+function halves(d) {
+  const one = d.p1 ? 'open' : 'start';
+  const two = d.p2 ? 'open' : d.stars >= 1 ? 'start' : null;  // part two only once part one is solved
+  const half = (n, label, sub, on) => `<div class="half${sub ? '' : ' off'}${on ? ' won' : ''}" data-part="${n}" title="${sub ? (sub === 'open' ? 'Open' : 'Start') + ' part ' + (n === 1 ? 'one' : 'two') : 'Solve part one first'}">` +
+    `<span class="lbl">${label}</span><span class="st${on ? ' on' : ''}">★</span><span class="sub">${sub || 'locked'}</span></div>`;
+  return `<div class="halves">${half(1, 'I', one, d.stars >= 1)}${half(2, 'II', two, d.stars >= 2)}</div>`;
+}
+const shake = el => { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
+$('#grid').addEventListener('click', e => {
+  const t = e.target.closest('.tile'); if (!t) return;
+  if (t.classList.contains('locked')) return shake(t);
+  const h = e.target.closest('.half');
+  if (h && h.classList.contains('off')) return shake(t);
+  vsc.postMessage({ type: 'open', year: data.year, day: +t.dataset.day, part: h ? +h.dataset.part : undefined });
+});
+
+// ---------------------------------------------------------------- events
+window.addEventListener('message', ({ data: m }) => {
+  if (m.type === 'data') { skew = m.now - Date.now(); data = m; render(); }
+  if (m.type !== 'event') return;
+  const tile = document.querySelector(`.tile[data-day="${m.day}"]`);
+  if (!tile) return;
+  const r = tile.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  if (m.year && data && m.year !== data.year) return;
+  if (m.kind === 'star') {
+    const star = tile.querySelectorAll('.s i')[Math.min(1, (m.part || 1) - 1)];
+    if (star) { star.classList.add('on', 'pop'); }
+    burst(cx, cy, 90, ['#d9b56c', '#ffe6a8', '#f4eddd', '#ffffff']);
+    setTimeout(() => burst(cx, cy, 50, ['#d9b56c', '#ffe6a8']), 350);
+  } else if (m.kind === 'miss') {
+    tile.classList.remove('shake'); void tile.offsetWidth; tile.classList.add('shake');
+    burst(cx, cy, 24, ['#d9827c', '#8a8478'], 0.5);
+  } else if (m.kind === 'unlock') {
+    tile.classList.remove('locked'); tile.classList.add('fresh', 'flip');
+    burst(cx, cy, 120, ['#ffe6a8', '#d9b56c', '#ffffff', '#6db3a5']);
+  }
+});
+
+// ---------------------------------------------------------------- particles
+const fx = $('#fx'), fctx = fx.getContext('2d'), DPR = Math.max(1, devicePixelRatio || 1), P = [];
+function size() { for (const c of [fx, snow]) { c.width = innerWidth * DPR; c.height = innerHeight * DPR; } }
+function burst(x, y, n, colors, power = 1) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = (2 + Math.random() * 6) * power * DPR;
+    P.push({ x: x * DPR, y: y * DPR, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 2 * DPR, age: 0, life: 1.2 + Math.random() * 1.2,
+             r: (0.8 + Math.random() * 1.8) * DPR, c: colors[Math.random() * colors.length | 0], star: Math.random() < 0.3, spin: Math.random() * 6 });
+  }
+}
+function sparkle(x, y, r, rot) {
+  fctx.beginPath();
+  for (let i = 0; i < 8; i++) { const a = rot + i * Math.PI / 4, rr = i % 2 ? r * .35 : r * 2.4; fctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  fctx.closePath(); fctx.fill();
+}
+// ---------------------------------------------------------------- snow
+const snow = $('#snow'), sctx = snow.getContext('2d');
+const flakes = Array.from({ length: 46 }, () => ({ x: Math.random(), y: Math.random(), r: 0.5 + Math.random() * 1.4, v: 0.012 + Math.random() * 0.03, w: Math.random() * 6 }));
+size(); addEventListener('resize', size);
+let last = performance.now();
+(function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  sctx.clearRect(0, 0, snow.width, snow.height);
+  sctx.fillStyle = 'rgba(236,230,217,0.35)';
+  for (const f of flakes) {
+    f.y += f.v * dt * 3; f.w += dt;
+    if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
+    sctx.beginPath(); sctx.arc((f.x + Math.sin(f.w) * 0.01) * snow.width, f.y * snow.height, f.r * DPR, 0, Math.PI * 2); sctx.fill();
+  }
+  fctx.clearRect(0, 0, fx.width, fx.height);
+  for (let i = P.length - 1; i >= 0; i--) {
+    const p = P[i]; p.age += dt;
+    if (p.age > p.life) { P.splice(i, 1); continue; }
+    p.vx *= 0.97; p.vy = p.vy * 0.97 + 0.12 * DPR; p.x += p.vx; p.y += p.vy;
+    fctx.globalAlpha = 1 - p.age / p.life; fctx.fillStyle = p.c;
+    if (p.star) sparkle(p.x, p.y, p.r, p.spin + p.age * 3); else { fctx.beginPath(); fctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); fctx.fill(); }
+  }
+  fctx.globalAlpha = 1;
+  requestAnimationFrame(frame);
+})(last);
+
+vsc.postMessage({ type: 'ready' });
+</script>
+</body>
+</html>

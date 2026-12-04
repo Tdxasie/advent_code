@@ -14,6 +14,7 @@ Optional: put your adventofcode.com `session` cookie in `.aoc_session` and input
 | `uv run aoc new` | create today's day (`<day>dec.py`, `ex.txt`, `input.txt`) |
 | `uv run aoc run -e` | run the latest day on `ex.txt` |
 | `uv run aoc run` | run it on the real input (timed; fetches `input.txt` if it's missing) |
+| `uv run aoc stars` | read your stars on adventofcode.com (`--all`: every year) |
 | `uv run aoc submit` | submit the answer of your last real run (asks for Enter first) |
 | `uv run aoc submit 1234 -d 4 -p 2` | submit a given answer for a given day / part |
 | `uv run aoc p2` | start part 2 (copies `<day>dec.py` to `<day>decp2.py`) |
@@ -21,16 +22,59 @@ Optional: put your adventofcode.com `session` cookie in `.aoc_session` and input
 | `uv run aoc input 5` | fetch the input of day 5 |
 | `uv run aoc input --all` | fetch every missing input of the year (new computer) |
 | `uv run aoc viz` | the replays, as a link (`--browser` to open them in your browser) |
+| `uv run aoc vscode` | install / update the VS Code extension (then *Developer: Reload Window*) |
+| `uv run aoc open` | lay VS Code out for the latest day (`aoc open 3` for day 3) |
 | `uv run aoc serve --stop` | stop the local page server (`--here` to run it in the current terminal) |
 | `uv run aoc -y 2024 run 4 2` | a specific year / day / part |
 
 `-y` goes before the command. After `.venv\Scripts\Activate.ps1`, `aoc` works without `uv run`.
 
-**Pages in VS Code:** `aoc puzzle` and `aoc viz` print `http://localhost:8737/...` links. Ctrl+click one in VS Code's terminal and it opens in the Integrated Browser. Leave the tabs open: they reload by themselves after `aoc new`, `aoc p2` and `aoc run`. The small server behind them starts by itself, in the background, and only serves those pages, only to your machine. Example runs (`-e`) get their own replay: switch with the *Input / Example* buttons. An empty `ex.txt` gets filled with the puzzle's first example block: check it's the right one.
+**The VS Code extension** (`aoc vscode`, once):
+- **Calendar** in the side bar (★ icon), with buttons for every step of the day below the grid: your stars (read from adventofcode.com, refreshed hourly, *sync* to force it), the countdown to the next puzzle, `‹ ›` to browse previous years, click a day to open it.
+- **Layout:** `aoc new` / `aoc open` / a click in the calendar puts the code on the left, the *Puzzle* and *Replays* tabs top right, `ex.txt` / `input.txt` bottom right, the terminal below.
+- **Automatic:** after a run the *Replays* tab comes forward; after `aoc submit` the *Puzzle* tab plays the verdict, and a correct part one offers to start part two. At 06:00 a notification opens the new day.
+- **Status bar:** stars · current day · last answer (click to submit) · countdown · *example on save* toggle.
+- Settings (`aoc.*`): `command` (default `uv run aoc`), `runOnSave`.
+
+**Without the extension:** `aoc puzzle` and `aoc viz` print `http://localhost:8737/...` links. Ctrl+click opens them in VS Code's Integrated Browser, and they reload by themselves. Example runs (`-e`) get their own replay: switch with the *Input / Example* buttons. An empty `ex.txt` gets filled with the puzzle's first example block: check it's the right one.
 
 **Submitting:** the answer is the last line your solution prints. The verdict plays in the open puzzle tab. `.aoc/answers.json` keeps every attempt, so `aoc submit` refuses an answer already rejected, an answer beyond a known "too high" / "too low", and anything during the lockout after a wrong answer.
 
 **New computer:** `uv sync`, put the cookie in `.aoc_session`, then `uv run aoc input --all`.
+
+## Keyboard shortcuts
+
+**VS Code** (with the extension), all on `Ctrl+Shift+Alt`. The same actions are buttons under the calendar.
+
+| Keys | Action |
+|---|---|
+| `Ctrl+Shift+Alt+E` | run the current day on `ex.txt` |
+| `Ctrl+Shift+Alt+R` | run it on the real input |
+| `Ctrl+Shift+Alt+S` | submit the last answer (asks to confirm) |
+| `Ctrl+Shift+Alt+2` | start part two |
+| `Ctrl+Shift+Alt+P` | show the Puzzle tab |
+| `Ctrl+Shift+Alt+V` | show the Replays tab |
+| `Ctrl+Shift+Alt+N` | new day |
+| `Ctrl+Shift+Alt+O` | open a day in the layout |
+
+"Current day" means the solution file you're editing, otherwise the latest day. To change a shortcut: `Ctrl+K Ctrl+S`, then search for `AoC:`.
+
+**Replay player**
+
+| Keys | Action |
+|---|---|
+| `Space` | play / pause |
+| `←` `→` | one frame back / forward (`Shift`: 5% of the replay) |
+| `Home` `End` | first / last frame |
+| `+` `−` (or `↑` `↓`) | faster / slower |
+| `J` `K` | next / previous replay |
+| `T` | ink / paper theme |
+| `P` | save the frame as a PNG |
+| `R` | film the replay as a video |
+| `F` or double-click | re-centre |
+| mouse wheel / drag | zoom / pan (rotate in 3D) |
+
+**Verdict screen:** `Esc` or a click closes it.
 
 ## Viz
 
@@ -140,4 +184,3 @@ viz.title("Guard Gallivant")                      # name the replay (default: "D
 
 `AOCVIZ=0` turns everything off: `each`, `sorted` and `finditer` then return your data unchanged.
 
-**Player:** `Space` play · `←` `→` step · `+` `−` speed · `T` theme · `P` image · `R` video · `F` re-centre · `J` `K` previous / next day
