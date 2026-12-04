@@ -9,7 +9,6 @@ It only listens on 127.0.0.1 and only serves:
 Every page gets a small script that reloads it when its file changes, so a
 tab left open follows `aoc new`, `aoc p2` and `aoc run` by itself.
 """
-
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -54,30 +53,15 @@ class Handler(BaseHTTPRequestHandler):
             stamp = str(f.stat().st_mtime_ns) if f and f.exists() else "missing"
             return self.reply(200, stamp.encode(), "text/plain")
         if url.path == "/":
-            years = sorted(
-                (
-                    p.name
-                    for p in (ROOT / "viz").glob("*")
-                    if (p / "index.html").exists()
-                ),
-                reverse=True,
-            )
-            links = "".join(
-                f'<li><a href="/viz/{y}/">Replays {y}</a></li>' for y in years
-            )
+            years = sorted((p.name for p in (ROOT / "viz").glob("*") if (p / "index.html").exists()), reverse=True)
+            links = "".join(f'<li><a href="/viz/{y}/">Replays {y}</a></li>' for y in years)
             body = f'<ul><li><a href="/puzzle">Puzzle</a></li>{links}</ul>'.encode()
             return self.reply(200, body, "text/html; charset=utf-8")
         f = page_file(url.path)
         if f is None or not f.exists():
-            return self.reply(
-                404, b"not found: run aoc puzzle / aoc viz first", "text/plain"
-            )
+            return self.reply(404, b"not found: run aoc puzzle / aoc viz first", "text/plain")
         html = f.read_bytes()
-        html = (
-            html.replace(b"</body>", LIVE_RELOAD + b"</body>", 1)
-            if b"</body>" in html
-            else html + LIVE_RELOAD
-        )
+        html = html.replace(b"</body>", LIVE_RELOAD + b"</body>", 1) if b"</body>" in html else html + LIVE_RELOAD
         self.reply(200, html, "text/html; charset=utf-8")
 
     def reply(self, code, body, ctype):
@@ -97,7 +81,6 @@ class Server(ThreadingHTTPServer):
 
     def shutdown_later(self):
         import threading
-
         threading.Thread(target=self.shutdown, daemon=True).start()
 
 
