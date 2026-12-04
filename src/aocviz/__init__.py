@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import linecache
 import math
 import os
 import pathlib
@@ -29,7 +30,7 @@ import re
 import sys
 import webbrowser
 
-__all__ = ["Viz"]
+__all__ = ["Viz", "viz"]
 __version__ = "1.0"
 
 _ENV_ON = os.environ.get("AOCVIZ", "1").strip().lower() not in ("0", "false", "off", "no")
@@ -69,6 +70,111 @@ def _tone(t):
     return _num(t)  # numeric tones are auto-normalised across the whole trace
 
 
+
+class _Tee:
+    """Passes stdout through untouched, remembering the last non-empty line
+    printed (used as the answer when viz.answer() was never called)."""
+
+    def __init__(self, stream):
+        self._s, self._cur, self.last = stream, "", None
+
+    def write(self, text):
+        self._cur += text
+        if "\n" in self._cur:
+            *done, self._cur = self._cur.split("\n")
+            for line in reversed(done):
+                if line.strip():
+                    self.last = line.strip()
+                    break
+            self._cur = self._cur[-4096:]
+        return self._s.write(text)
+
+    def __getattr__(self, name):
+        return getattr(self._s, name)
+
+
+_TEE = None
+if _ENV_ON and not isinstance(sys.stdout, _Tee):
+    _TEE = sys.stdout = _Tee(sys.stdout)
+
+
+def _source_line(frame):
+    """The line of code that called us, used as the step title."""
+    return linecache.getline(frame.f_code.co_filename, frame.f_lineno).strip()
+
+
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _is_bar_dict(v):
+    """A dict of number/str -> number, small enough to draw as bars."""
+    if not isinstance(v, dict) or not 0 < len(v) <= 5000:
+        return False
+    for i, (k, val) in enumerate(v.items()):
+        if i == 12:
+            break
+        if not (_is_num(k) or isinstance(k, str)) or not _is_num(val):
+            return False
+    return True
+
+
+_COLL_TONES = ["teal", "gold", "rose", "violet", "sky", "moss"]
+
+
+def _is_coord(k):
+    return isinstance(k, complex) or (
+        isinstance(k, tuple) and len(k) == 2 and all(isinstance(c, int) and not isinstance(c, bool) for c in k))
+
+
+def _is_coord_coll(v):
+    """A set (or dict keyed by) grid positions: visited, walls, distances..."""
+    if not isinstance(v, (set, frozenset, dict)) or not 0 < len(v) <= 20000:
+        return False
+    for i, k in enumerate(v):
+        if i == 12:
+            break
+        if not _is_coord(k):
+            return False
+    return True
+
+
+def _loop_header(frame):
+    """For a call inside a loop body, the `while ...:` / `for ...:` line around it."""
+    file, line = frame.f_code.co_filename, frame.f_lineno
+    here = linecache.getline(file, line)
+    indent = len(here) - len(here.lstrip())
+    for n in range(line - 1, max(0, line - 200), -1):
+        text = linecache.getline(file, n)
+        stripped = text.strip()
+        if stripped and len(text) - len(text.lstrip()) < indent:
+            if stripped.startswith(("while ", "for ")):
+                return n, stripped
+            indent = len(text) - len(text.lstrip())
+    return line, here.strip()
+
+
+def _looks_like_map(rows):
+    """Heuristic: >= 5 rows, >= 5 columns, rows (mostly) the same width, not absurdly thin."""
+    if len(rows) < 5:
+        return False
+    widths = [len(r) for r in rows]
+    w = max(widths)
+    same = sum(1 for x in widths if x == w)
+    return w >= 5 and same >= 0.9 * len(rows) and 1 / 8 <= len(rows) / w <= 8
+
+
+def _find_rows(f_locals):
+    """The input as a list of strings: `lines` first, else any list of str."""
+    cand = f_locals.get("lines")
+    if isinstance(cand, list) and cand and all(isinstance(r, str) for r in cand[:50]):
+        return cand
+    for name, v in f_locals.items():
+        if isinstance(v, list) and len(v) >= 5 and all(isinstance(r, str) for r in v[:50]):
+            return v
+    return None
+
+
 class Viz:
     """Records a replay of one solution run.
 
@@ -101,6 +207,10 @@ class Viz:
         self._frames, self._ops = [], []
         self._every, self._max, self._tick = max(1, int(every)), max(4, int(max_frames)), 0
         self._dim, self._cells, self._dirty = 2, False, False
+        self._auto, self._watch, self._prev = set(), None, None
+        self._bars_ref, self._bars_prev, self._sort_hl = None, None, None
+        self._colls, self._text = {}, None
+        self._ticks, self._tick_loops = 0, set()
         if self.on:
             atexit.register(self._atexit)
 
@@ -306,12 +416,339 @@ class Viz:
             self._dirty = True
         return value
 
+    # ------------------------------------------------------------ simple API
+    def title(self, text):
+        """Name the replay (defaults to "Day N")."""
+        if self.on:
+            self.meta["title"] = str(text)
+        return self
+
+    def mark(self, where, tone="gold"):
+        """Highlight one cell or many: (row, col), complex, or a list/set of them."""
+        if not self.on:
+            return self
+        many = isinstance(where, (list, set, frozenset)) or (
+            isinstance(where, tuple) and where and isinstance(where[0], (tuple, list, complex)))
+        return self.cells(where, tone) if many else self.cell(where, tone)
+
+    def step(self, title):
+        """Start a new step of the replay by hand (each() and sorted() do it for you)."""
+        if self.on:
+            self._op("k", str(title))
+        return self
+
+    def tick(self):
+        """For loops each() can't wrap (`while queue:`): call it once per iteration.
+        Same automatic snapshot as each(); the step is named after the loop line."""
+        if not self.on:
+            return self
+        frame = sys._getframe(1)
+        where, header = _loop_header(frame)
+        if (frame.f_code.co_filename, where) not in self._tick_loops:
+            self._tick_loops.add((frame.f_code.co_filename, where))
+            self._op("k", header)
+            self._setup_grid(frame.f_locals, None, None)
+            self._loop_hl = None
+        self._ticks += 1
+        if self._ticks % self._every == 0:  # gets sparser as the replay grows
+            self._snapshot(frame.f_locals, self._ticks - 1, None, None)
+        return self
+
+    def trail(self, pos, name="trail", tone="gold"):
+        """Extend a moving trail by one position (guard, robot, cursor...).
+        The head glows; several trails can coexist with different names."""
+        if not self.on:
+            return self
+        return self.path(name, [pos], tone, append=True)
+
+    def finditer(self, pattern, text, flags=0):
+        """Drop-in for re.finditer / regex.finditer(text). Same matches; the text
+        is shown (wrapped) and every match lights up, one per frame."""
+        rx = pattern if hasattr(pattern, "finditer") else re.compile(pattern, flags)
+        matches = list(rx.finditer(text))
+        if not self.on:
+            return iter(matches)
+        self._op("k", _source_line(sys._getframe(1)))
+        pos = self._text_positions(text)
+        every = max(1, -(-len(matches) // self._max))
+        for n, m in enumerate(matches):
+            if pos is not None:
+                self.cells([pos[i] for i in range(m.start(), m.end()) if pos[i] is not None], "gold")
+            self.metric("matches", n + 1)
+            if n % every == 0 or n == len(matches) - 1:
+                self.frame(f"Match {n + 1} / {len(matches)} · {m.group(0)[:60]}")
+        return iter(matches)
+
+    def _text_positions(self, text):
+        """Show `text` as a grid (long lines wrapped) and map each index to its cell."""
+        if self._text is not None and self._text[0] == text:
+            return self._text[1]
+        if "grid" in self.meta:
+            return None  # a map is already shown, nowhere to put the text
+        lines = text.split("\n")
+        width = max(len(l) for l in lines)
+        if width > 140:  # long lines: wrap so the text block is roughly 16:10
+            width = max(80, min(220, int((len(text) * 1.6) ** 0.5)))
+        rows, pos = [], []
+        for li, line in enumerate(lines):
+            chunks = [line[j:j + width] for j in range(0, len(line), width)] or [""]
+            for ci, chunk in enumerate(chunks):
+                r = len(rows)
+                rows.append(chunk)
+                pos.extend((r, c) if self.rc else (c, r) for c in range(len(chunk)))
+            if li < len(lines) - 1:
+                pos.append(None)  # the newline itself
+        self.grid(rows, palette={ch: "glyph" for ch in set(text) if not ch.isspace()})
+        self._text = (text, pos)
+        return pos
+
+    def each(self, iterable, *, grid=None, track=None):
+        """Wrap your main loop: `for line in viz.each(lines):`.
+
+        After each iteration it records a frame with:
+          - the input drawn as a map, if it looks like one, with the current row
+            highlighted and any change to it (lines[i] = ...) shown live;
+          - your numeric variables (tot, res, ...) and container sizes as metrics;
+          - the current item as the caption.
+        At most ~max_frames snapshots are taken, whatever the input size.
+
+        Corrections when a guess is wrong:
+          grid=False      don't draw the input as a map
+          grid=rows       draw these rows instead (list of str)
+          track="tot"     only these variables (a name or a list of names)
+        """
+        if not self.on:
+            return iterable  # zero overhead when recording is off
+        self._op("k", _source_line(sys._getframe(1)))  # each wrapped loop = one step
+        return self._each(iterable, grid, [track] if isinstance(track, str) else track)
+
+    def _each(self, iterable, grid, track):
+        try:
+            n = len(iterable)
+        except TypeError:
+            n = None
+        step = max(1, -(-n // self._max)) if n else 1
+        # looping over things already shown as bars (e.g. the top 3): light them up for good
+        spot = isinstance(iterable, (list, tuple)) and bool(iterable) and all(
+            self._bar_key(x) is not None for x in iterable[:5000])
+        self._loop_hl = None
+        i, item, started = -1, None, False
+        for i, item in enumerate(iterable):
+            yield item
+            # we are resumed here once the loop body for `item` has run
+            if i % step == 0 or (n and i == n - 1):
+                frame = sys._getframe(1)
+                if not started:
+                    self._setup_grid(frame.f_locals, grid, n)
+                    started = True
+                self._snapshot(frame.f_locals, i, item, track, spot)
+        if started and i >= 0 and i % step and not (n and i == n - 1):
+            self._snapshot(sys._getframe(1).f_locals, i, item, track, spot)
+        if self._loop_hl is not None:  # the moving highlight doesn't outlive its loop
+            self._op("bh", None, [self._loop_hl])
+            self._loop_hl = None
+
+    def _setup_grid(self, f_locals, grid, n):
+        self._cursor = False
+        if grid is False or "grid" in self.meta:
+            return
+        rows = grid if isinstance(grid, list) else _find_rows(f_locals)
+        if rows is None or not (grid is not None or _looks_like_map(rows)):
+            return
+        self.grid(list(rows))
+        self._watch, self._prev = rows, list(rows)
+        self._width = max(len(r) for r in rows)
+        self._cursor = n == len(rows)
+
+    def _snapshot(self, f_locals, i, item, track, spot=False):
+        rows = self._watch
+        if rows is not None:  # live changes to the map
+            prev = self._prev
+            for r in range(min(len(rows), len(prev))):
+                new, old = rows[r], prev[r]
+                if new is old or new == old:
+                    continue
+                for c in range(max(len(new), len(old))):
+                    ch = new[c] if c < len(new) else " "
+                    if c >= len(old) or old[c] != ch:
+                        self.set((r, c) if self.rc else (c, r), ch)
+            self._prev = list(rows)
+            if self._cursor:
+                ends = [(i, 0), (i, self._width - 1)] if self.rc else [(0, i), (self._width - 1, i)]
+                self.path("cursor", ends, "ivory@0.45")
+        for name, v in list(f_locals.items()):
+            if track:
+                if name not in track:
+                    continue
+            elif name.startswith("_") or len(name) == 1 or v is item or v is rows:
+                continue  # single letters are almost always loop variables
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                key, val = name, v
+            elif isinstance(v, (list, dict, set, frozenset, tuple)) or type(v).__name__ == "deque":
+                key, val = f"len({name})", len(v)
+            else:
+                continue
+            self._auto.add(key)
+            self.metric(key, val)
+        self._update_bars(f_locals, track)
+        self._update_cells(f_locals, track)
+        bar = self._bar_key(item)
+        if spot and bar is not None:
+            self._op("bh", "gold", [bar])
+        elif bar != self._loop_hl:  # the bar the current item touches
+            if self._loop_hl is not None:
+                self._op("bh", None, [self._loop_hl])
+            if bar is not None:
+                self._op("bh", "ivory", [bar])
+            self._loop_hl = bar
+        if getattr(self, "_cursor", False):
+            caption = f"Row {i + 1} of {len(rows)}"
+        elif isinstance(item, str):
+            caption = f"Line {i + 1} · {item[:60]}"
+        elif item is None:
+            caption = f"Iteration {i + 1}"
+        else:
+            caption = f"Step {i + 1} · {repr(item)[:60]}"
+        self.frame(caption)
+
+    def _update_cells(self, f_locals, track):
+        """Sets / dicts of positions become coloured cells, one colour per variable.
+        A dict with numeric values is coloured by value (e.g. distances)."""
+        for name, v in f_locals.items():
+            if (track and name not in track) or name.startswith("_") or not _is_coord_coll(v):
+                continue
+            entry = self._colls.get(name)
+            if entry is None:
+                entry = self._colls[name] = [_COLL_TONES[len(self._colls) % len(_COLL_TONES)], {}]
+            tone, prev = entry
+            numeric = isinstance(v, dict) and all(_is_num(x) for _, x in zip(range(12), v.values()))
+            now = {k: (v[k] if numeric else tone) for k in v} if isinstance(v, dict) else dict.fromkeys(v, tone)
+            groups = {}
+            for k, t in now.items():
+                if prev.get(k) != t:
+                    groups.setdefault(t, []).append(k)
+            for t, ks in groups.items():
+                self.cells(ks, _num(t) if numeric else t)
+            gone = [k for k in prev if k not in now]
+            if gone:
+                self.clear(gone)
+            entry[1] = now
+
+    def _update_bars(self, f_locals, track):
+        """Draw the counting dict (number -> number) as bars, writing only what changed."""
+        cand = None
+        for name, v in f_locals.items():
+            if track and name not in track:
+                continue
+            if v is self._bars_ref and _is_bar_dict(v):
+                cand = v
+                break
+            if _is_bar_dict(v) and (cand is None or len(v) > len(cand)):
+                cand = v
+        if cand is None:
+            return
+        prev = self._bars_prev if cand is self._bars_ref and self._bars_prev is not None else {}
+        for k, val in cand.items():
+            if prev.get(k, None) != val:
+                self._op("b", _id(k), _num(val))
+        for k in prev.keys() - cand.keys():
+            self._op("b", _id(k), None)
+        self._bars_ref, self._bars_prev = cand, dict(cand)
+
+    def _bar_key(self, item):
+        """Which bar an item refers to: a key of the bars, or a (key, value) pair."""
+        bars = self._bars_prev
+        if not bars:
+            return None
+        try:
+            if item in bars:
+                return _id(item)
+            if isinstance(item, tuple) and item and item[0] in bars:
+                return _id(item[0])
+        except TypeError:  # unhashable
+            pass
+        return None
+
+    def sorted(self, iterable, key=None, reverse=False):
+        """Drop-in for sorted(). Same result; if the items are the bars on screen
+        (keys, or (key, value) pairs), the sort becomes a step of the replay."""
+        items = list(iterable)
+        result = sorted(items, key=key, reverse=reverse)
+        if not self.on:
+            return result
+        bars = [self._bar_key(it) for it in items]
+        if not items or any(b is None for b in bars):
+            return result
+        self._op("k", _source_line(sys._getframe(1)))
+        # Python's sort is stable, so any stable sort gives the same order:
+        # replay a bottom-up merge sort, one frame every few placements.
+        vals = [key(it) if key else it for it in items]
+        n, order = len(items), list(range(len(items)))
+        total = n * max(1, (n - 1).bit_length())
+        every, done, width = max(1, total // 160), 0, 1
+
+        def keep_left(i, j):  # does the left element stay first?
+            return not (vals[j] > vals[i]) if reverse else not (vals[j] < vals[i])
+
+        while width < n:
+            for lo in range(0, n, 2 * width):
+                mid, hi = min(lo + width, n), min(lo + 2 * width, n)
+                left, right, merged, a, b = order[lo:mid], order[mid:hi], [], 0, 0
+                while a < len(left) or b < len(right):
+                    if b >= len(right) or (a < len(left) and keep_left(left[a], right[b])):
+                        merged.append(left[a]); a += 1
+                    else:
+                        merged.append(right[b]); b += 1
+                    done += 1
+                    if done % every == 0:
+                        now = order[:lo] + merged + left[a:] + right[b:] + order[hi:]
+                        self._sort_frame([bars[i] for i in now], bars[merged[-1]], done, total)
+                order[lo:hi] = merged
+            width *= 2
+        self._sort_frame([bars[i] for i in order], None, total, total)
+        return result
+
+    def _sort_frame(self, order, placed, done, total):
+        if self._sort_hl is not None:
+            self._op("bh", None, [self._sort_hl])
+        if placed is not None:
+            self._op("bh", "ivory", [placed])
+        self._sort_hl = placed
+        self._op("bo", order)
+        self.frame("Sorted" if placed is None else f"Sorting · {min(done, total)} / {total}")
+
+    def _prune_metrics(self, frames):
+        """Auto metrics: drop the constant ones, keep the 4 that vary most."""
+        if not self._auto:
+            return frames
+        seq = {}
+        for ops in frames:
+            for op in ops:
+                if op[0] == "s" and op[1] in self._auto:
+                    seq.setdefault(op[1], []).append(op[2])
+
+        def useful(k, v):
+            if len(set(v)) < 2:
+                return False  # constant
+            if k.startswith("len("):  # sizes: only collections that keep growing
+                return all(b >= a for a, b in zip(v, v[1:]))
+            # numbers that zig-zag all the time are positions/indices, not results
+            d = [b - a for a, b in zip(v, v[1:]) if b != a]
+            flips = sum(1 for x, y in zip(d, d[1:]) if (x > 0) != (y > 0))
+            return flips <= 0.3 * max(1, len(d) - 1)
+
+        keep = sorted((k for k, v in seq.items() if useful(k, v)), key=lambda k: -len(set(seq[k])))[:4]
+        drop = self._auto - set(keep)
+        return [[op for op in ops if not (op[0] == "s" and op[1] in drop)] for ops in frames]
+
     # ------------------------------------------------------------------ output
     def save(self, path=None):
         if not self.on:
             return None
-        frames = self._frames + ([self._ops] if self._ops else [])
+        frames = self._prune_metrics(self._frames + ([self._ops] if self._ops else []))
         doc = dict(self.meta)
+        if "answer" not in doc and _TEE is not None and _TEE.last:
+            doc["answer"] = _TEE.last[:40]
         if "space" not in doc:
             doc["space"] = ("graph" if "graph" in doc else
                             "grid" if ("grid" in doc or self._cells) else "plane")
@@ -332,6 +769,11 @@ class Viz:
             except Exception as e:  # never break the user's run
                 print(f"aocviz: could not save trace: {e}", file=sys.stderr)
 
+
+
+# The ready-made instance: `from aocviz import viz`. Tuples are (row, col),
+# like lines[row][col]. Year/day/part come from `aoc run`.
+viz = Viz(rc=True)
 
 # ---------------------------------------------------------------------- CLI
 def build(directory="viz", out=None):

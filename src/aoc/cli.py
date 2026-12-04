@@ -15,16 +15,16 @@ ROOT = Path(__file__).resolve().parents[2]  # src/aoc/cli.py -> src/aoc -> src -
 USER_AGENT = "github.com/Tdxasie/advent_code by Pierre"
 
 TEMPLATE = """\
-from aocviz import Viz
+from aocviz import viz
 
 with open("input.txt") as f:
     lines = f.read().splitlines()
 
-viz = Viz(title="")
-
 tot = 0
+for line in viz.each(lines):
+    pass
 
-print(viz.answer(tot))
+print(tot)
 """
 
 PART_NAMES = {

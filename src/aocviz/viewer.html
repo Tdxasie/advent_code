@@ -22,6 +22,10 @@ canvas#stage:active{cursor:grabbing}
 .eyebrow b{color:var(--accent);font-weight:500}
 header.top{position:fixed;left:44px;top:36px;max-width:min(62vw,760px);pointer-events:none}
 h1{font:500 46px/1.02 var(--serif);margin:14px 0 0;letter-spacing:.005em}
+#step{font:400 11.5px/1.4 var(--mono);color:var(--dim);margin-top:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(62vw,760px)}
+#step b{color:var(--accent);font-weight:500;margin-right:10px;letter-spacing:.08em}
+#step code{font:inherit;color:var(--fg);opacity:.85}
+#scrub .tick{position:absolute;top:50%;width:1px;height:9px;background:var(--dim);transform:translate(-50%,-50%);opacity:.7}
 #caption{font:italic 400 19px/1.35 var(--serif);color:var(--dim);margin-top:8px;min-height:1.35em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #parts{pointer-events:auto;margin-top:16px;display:flex;gap:6px}
 .pill{font:500 9.5px/1 var(--mono);letter-spacing:.22em;text-transform:uppercase;padding:7px 11px;border:1px solid var(--hair);border-radius:999px;background:transparent;color:var(--dim);cursor:pointer;transition:all .2s}
@@ -73,6 +77,7 @@ body.rec header.top,body.rec #answer,body.rec #transport,body.rec #days,body.rec
 <header class="top">
   <div class="eyebrow" id="eyebrow"></div>
   <h1 id="title"></h1>
+  <div id="step"></div>
   <div id="caption"></div>
   <div id="parts"></div>
 </header>
@@ -155,8 +160,8 @@ const K = (x, y) => (Math.round(x) + 32768) * 65536 + (Math.round(y) + 32768);
 const KX = k => Math.floor(k / 65536) - 32768, KY = k => (k % 65536) - 32768;
 const EK = (a, b) => { const x = String(a), y = String(b); return x < y ? x + '\u0001' + y : y + '\u0001' + x; };
 
-function newState(p){ return { marks:new Map(), base:p.base0 ? p.base0.slice() : null, paths:new Map(), pts:new Map(), edges:new Map(), caption:'' }; }
-function cloneState(s){ return { marks:new Map(s.marks), base:s.base ? s.base.slice() : null, paths:new Map(s.paths), pts:new Map(s.pts), edges:new Map(s.edges), caption:s.caption }; }
+function newState(p){ return { marks:new Map(), base:p.base0 ? p.base0.slice() : null, paths:new Map(), pts:new Map(), edges:new Map(), caption:'', bars:new Map(), border:null, bh:new Map() }; }
+function cloneState(s){ return { marks:new Map(s.marks), base:s.base ? s.base.slice() : null, paths:new Map(s.paths), pts:new Map(s.pts), edges:new Map(s.edges), caption:s.caption, bars:new Map(s.bars), border:s.border, bh:new Map(s.bh) }; }
 function applyOp(p, s, op, dirty){
   switch (op[0]) {
     case 'c': { const t = op[1], a = op[2];
@@ -176,6 +181,9 @@ function applyOp(p, s, op, dirty){
     case 'N': s.pts.delete(op[1]); break;
     case 'e': { const k = EK(op[1], op[2]); if (op[3] == null) s.edges.delete(k); else s.edges.set(k, { a:op[1], b:op[2], tone:op[3] }); break; }
     case 't': s.caption = op[1]; break;
+    case 'b': if (op[2] == null) s.bars.delete(op[1]); else s.bars.set(op[1], op[2]); break;
+    case 'bo': s.border = op[1]; break;
+    case 'bh': for (const k of op[2]) { if (op[1] == null) s.bh.delete(k); else s.bh.set(k, op[1]); } break;
   }
 }
 
@@ -231,13 +239,18 @@ function prepare(tr){
     p.base0 = new Array(p.gw * p.gh).fill(' ');
     rows.forEach((r, y) => { let x = 0; for (const ch of r) p.base0[y * p.gw + x++] = ch; });
     p.pal = tr.grid.palette || {};
+    const freq = new Map(); for (const ch of p.base0) freq.set(ch, (freq.get(ch) || 0) + 1);
+    const top = [...freq].sort((x, y) => y[1] - x[1])[0];
+    p.bgChar = top[1] >= 0.4 * p.base0.length ? top[0] : null;  // only a char that dominates is background
+    p.isRare = ch => (freq.get(ch) || 0) < 0.15 * p.base0.length;
     inc(p.ox, p.oy); inc(p.ox + p.gw, p.oy + p.gh);
   }
   if (p.space === 'graph' && tr.graph) { layoutGraph(p); for (const [x, y] of p.npos.values()) inc(x, y); }
   const grid = p.space === 'grid', off = grid ? .5 : 0;
   const s = newState(p);
   p.snaps = []; p.snapEvery = Math.max(16, Math.ceil(p.N / 48));
-  p.series = new Map(); p.hasG = false;
+  p.series = new Map(); p.hasG = false; let spatial = !!(tr.grid || tr.graph);
+  p.chapters = []; p.hasBars = false; let blo = 0, bhi = 0;
   let lo = Infinity, hi = -Infinity;
   const cur = new Map();
   for (let f = 0; f < p.N; f++) {
@@ -253,6 +266,9 @@ function prepare(tr){
         case 's': if (!p.series.has(op[1])) p.series.set(op[1], new Float64Array(p.N).fill(NaN)); cur.set(op[1], op[2]); break;
         case 'g': p.hasG = true; break;
       }
+      if (!spatial && 'cCpPnNe'.includes(op[0][0])) spatial = true;
+      if (op[0] === 'k') p.chapters.push({ f, title:op[1] });
+      else if (op[0] === 'b' && op[2] != null) { p.hasBars = true; if (op[2] < blo) blo = op[2]; if (op[2] > bhi) bhi = op[2]; }
       applyOp(p, s, op, null);
     }
     for (const [k, v] of cur) p.series.get(k)[f] = v == null ? NaN : v;
@@ -260,6 +276,8 @@ function prepare(tr){
   }
   if (!isFinite(b.x0)) { inc(0, 0); inc(1, 1); }
   if (!isFinite(b.z0)) { b.z0 = b.z1 = 0; }
+  p.chart = !spatial && !p.hasBars && p.series.size > 0;
+  p.barRange = [blo, bhi || 1];
   p.b = b; p.numRange = isFinite(lo) ? [lo, hi] : [0, 1];
   for (const [k, arr] of p.series) { let a = Infinity, z = -Infinity; for (const v of arr) if (isFinite(v)) { if (v < a) a = v; if (v > z) z = v; } arr.lo = a; arr.hi = z; }
   tr._p = p; return p;
@@ -281,7 +299,7 @@ function addTrace(t){
 }
 
 /* ---------------------------------------------------------------- camera */
-function margins(){ const w = innerWidth < 760, ms = P && P.series.size; return { l:w ? 22 : 44, r:w ? 22 : 44, t:w ? 150 : 178, b:(w ? 120 : 132) + (ms ? 52 : 0) }; }
+function margins(){ const w = innerWidth < 760, ms = P && P.series.size && !P.chart; return { l:w ? 22 : 44, r:w ? 22 : 44, t:w ? 150 : 178, b:(w ? 120 : 132) + (ms ? 52 : 0) }; }
 function fit(){
   if (!P) return;
   const W = canvas.width, H = canvas.height, m = margins();
@@ -318,7 +336,11 @@ function nodeXY(id){
 /* ------------------------------------------------------------- base layer */
 function baseKind(ch){
   const k = P.pal[ch]; if (k !== undefined) return k;
-  return ch === '#' ? 'wall' : ch === '.' ? 'floor' : (ch === ' ' || ch === '') ? 'none' : (ch >= '0' && ch <= '9') ? 'heat' : 'glyph';
+  if (ch === '#') return 'wall';
+  if (ch === ' ' || ch === '') return 'none';
+  if (ch === '.' || ch === P.bgChar) return 'floor';
+  if (ch >= '0' && ch <= '9') return 'heat';
+  return P.isRare(ch) ? 'feature' : 'glyph';
 }
 function drawBaseCell(i){
   const ch = st.base[i], c = P.cpx, px = (i % P.gw) * c, py = Math.floor(i / P.gw) * c;
@@ -332,6 +354,11 @@ function drawBaseCell(i){
     case 'wall': return block(theme.wall);
     case 'floor': if (c >= 5) { bctx.fillStyle = theme.floor; bctx.beginPath(); bctx.arc(px + c / 2, py + c / 2, Math.max(.6, c * .06), 0, TAU); bctx.fill(); } return;
     case 'heat': { const d = parseInt(ch, 36); return block(rgba(rampRGB((isFinite(d) ? d : 0) / 9), .9)); }
+    case 'feature': {
+      const col = tone(hashName(ch));
+      block(col);
+      if (c >= 9) { bctx.fillStyle = theme.bg; bctx.fillText(ch, px + c / 2, py + c / 2 + c * .04); }
+      return; }
     case 'glyph':
       if (c >= 9) { bctx.fillStyle = theme.glyph; bctx.fillText(ch, px + c / 2, py + c / 2 + c * .04); }
       else block(rgba(hexRGB(theme.tones.mute), 1));
@@ -361,6 +388,7 @@ function stepForward(){
   dirty = true;
 }
 function seek(f){
+  snapBars = true;
   f = clamp(Math.round(f), 0, P.N - 1);
   if (f === cur + 1) return stepForward();
   let sn = P.snaps[0];
@@ -376,7 +404,7 @@ function select(t){
   T = t; P = prepare(t);
   numRange = P.numRange; toneCache.clear();
   st = cloneState(P.snaps[0].s); cur = 0;
-  buildBase(); fit();
+  buildBase(); fit(); snapBars = true; barX.clear(); buildTicks();
   const fps = P.N / 12;
   speedIdx = SPEEDS.findIndex(s => s >= fps); if (speedIdx < 0) speedIdx = SPEEDS.length - 1;
   speedIdx = Math.min(speedIdx, SPEEDS.indexOf(1000));
@@ -426,6 +454,7 @@ function renderDays(){
 let metricEls = [];
 function buildMetrics(){
   const box = $('#metrics'); box.innerHTML = ''; metricEls = [];
+  if (P.chart) return;
   for (const [name, arr] of P.series) {
     const el = document.createElement('div'); el.className = 'metric';
     el.innerHTML = `<div class="eyebrow k"></div><div class="v"></div><canvas></canvas>`;
@@ -452,6 +481,13 @@ function drawSpark(m){
 let lastHud = {};
 function updateHud(){
   if (!P) return;
+  const ci = chapterAt(cur);
+  if (lastHud.ci !== ci) {
+    const ch = P.chapters[ci], n = P.chapters.length;
+    $('#step').innerHTML = ch ? `<b>${pad(ci + 1)} / ${pad(n)}</b><code></code>` : '';
+    if (ch) $('#step code').textContent = ch.title;
+    lastHud.ci = ci;
+  }
   const N = P.N;
   if (lastHud.cur !== cur || lastHud.N !== N) {
     $('#count').innerHTML = `<b>${String(cur + 1).padStart(String(N).length, '0')}</b> / ${N}`;
@@ -566,6 +602,109 @@ function drawPoints(){
     if (pt.label != null) { ctx.fillStyle = theme.fg; ctx.fillText(pt.label, q[0] + rr + 4 * DPR, q[1]); }
   }
 }
+
+/* ------------------------------------------------- chart mode (no map) */
+function drawCharts(){
+  const m = margins(), W = canvas.width, H = canvas.height, N = P.N;
+  const x0 = m.l * DPR, x1 = W - m.r * DPR, top = m.t * DPR, bottom = H - m.b * DPR;
+  const list = [...P.series].slice(0, 6), k = list.length, gap = 34 * DPR;
+  const ph = (bottom - top - gap * (k - 1)) / k;
+  const tones = ['gold', 'teal', 'rose', 'violet', 'sky', 'moss'];
+  list.forEach(([name, a], idx) => {
+    const y0 = top + idx * (ph + gap), labelH = 34 * DPR, cy0 = y0 + labelH, cy1 = y0 + ph;
+    const col = toneRGBA(tones[idx]), lo = isFinite(a.lo) ? a.lo : 0, hi = isFinite(a.hi) ? a.hi : 1;
+    const span = hi - lo || 1, X = i => x0 + (x1 - x0) * (N > 1 ? i / (N - 1) : 0);
+    const Y = v => hi === lo ? (cy0 + cy1) / 2 : cy1 - (cy1 - cy0) * (v - lo) / span;
+    // label + value
+    ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${2.6 * DPR}px`;
+    ctx.font = `500 ${10 * DPR}px ${MONO}`; ctx.fillStyle = theme.dim; ctx.fillText(name.toUpperCase(), x0, y0 + 12 * DPR);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    ctx.textAlign = 'right'; ctx.font = `500 ${24 * DPR}px ${SERIF}`; ctx.fillStyle = theme.fg;
+    ctx.fillText(fmt(a[cur]), x1, y0 + 18 * DPR);
+    // baseline + range
+    ctx.strokeStyle = theme.hair; ctx.lineWidth = DPR;
+    ctx.beginPath(); ctx.moveTo(x0, cy1 + .5); ctx.lineTo(x1, cy1 + .5); ctx.stroke();
+    ctx.font = `400 ${9 * DPR}px ${MONO}`; ctx.fillStyle = theme.dim; ctx.textAlign = 'left';
+    ctx.fillText(fmt(hi), x0, cy0 - 4 * DPR); ctx.fillText(fmt(lo), x0, cy1 + 14 * DPR);
+    // full series (ghost) then played part
+    const step = Math.max(1, Math.floor(N / ((x1 - x0) / DPR)));
+    const trace = (to) => { ctx.beginPath(); let on = false;
+      for (let i = 0; i <= to; i = (i + step > to && i !== to) ? to : i + step) {
+        const v = a[i]; if (!isFinite(v)) { on = false; if (i === to) break; continue; }
+        on ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)); on = true; if (i === to) break; } };
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    trace(N - 1); ctx.strokeStyle = theme.hair; ctx.lineWidth = 1.2 * DPR; ctx.stroke();
+    trace(cur);
+    const grad = ctx.createLinearGradient(0, cy0, 0, cy1);
+    grad.addColorStop(0, rgba(col, .16)); grad.addColorStop(1, rgba(col, 0));
+    ctx.strokeStyle = rgba(col, 1); ctx.lineWidth = 1.8 * DPR; ctx.stroke();
+    let first = 0; while (first < cur && !isFinite(a[first])) first++;
+    if (isFinite(a[cur]) && cur > first) { ctx.lineTo(X(cur), cy1); ctx.lineTo(X(first), cy1); ctx.closePath(); ctx.fillStyle = grad; ctx.fill(); }
+    if (isFinite(a[cur])) glowDot(X(cur), Y(a[cur]), 3.2 * DPR, col, .3);
+  });
+}
+
+/* -------------------------------------------------------- steps + bars */
+let snapBars = true; const barX = new Map();
+function chapterAt(f){
+  const c = P.chapters; let i = -1;
+  for (let k = 0; k < c.length && c[k].f <= f; k++) i = k;
+  return i;
+}
+function stepSpeed(){
+  // every step gets at least ~2.5 s, so a 3-frame loop isn't a flash
+  const user = SPEEDS[speedIdx], c = P.chapters, i = chapterAt(cur + 1);
+  if (i < 0) return user;
+  const end = i + 1 < c.length ? c[i + 1].f : P.N, len = end - c[i].f;
+  return Math.min(user, Math.max(1.2, len / 2.5));
+}
+function buildTicks(){
+  $('#scrub').querySelectorAll('.tick').forEach(t => t.remove());
+  for (const ch of P.chapters) {
+    if (ch.f <= 0 || P.N < 2) continue;
+    const t = document.createElement('div'); t.className = 'tick';
+    t.style.left = (ch.f / (P.N - 1) * 100) + '%'; $('#scrub').appendChild(t);
+  }
+}
+let lastDraw = performance.now();
+function drawBars(){
+  const now = performance.now(), dt = Math.min(.1, (now - lastDraw) / 1000); lastDraw = now;
+  const m = margins(), W = canvas.width, H = canvas.height;
+  const x0 = m.l * DPR, x1 = W - m.r * DPR, y0 = (m.t + 10) * DPR, y1 = H - (m.b + 18) * DPR;
+  let keys = [...st.bars.keys()];
+  const byKey = (a, b) => (typeof a === 'number' && typeof b === 'number') ? a - b : String(a).localeCompare(String(b), undefined, { numeric:true });
+  if (st.border) { const inOrder = new Set(st.border);
+    keys = st.border.filter(k => st.bars.has(k)).concat(keys.filter(k => !inOrder.has(k)).sort(byKey)); }
+  else keys.sort(byKey);
+  const n = keys.length; if (!n) return;
+  const [lo, hi] = P.barRange, Y = v => y1 - (y1 - y0) * (v - Math.min(0, lo)) / ((hi - Math.min(0, lo)) || 1);
+  const slot = (x1 - x0) / Math.max(n, 12), off = x0 + ((x1 - x0) - slot * n) / 2;
+  const bw = slot >= 4 * DPR ? slot * .72 : Math.max(slot, .6), r = Math.min(bw / 2, 3 * DPR);
+  let moving = false;
+  ctx.strokeStyle = theme.hair; ctx.lineWidth = DPR;
+  ctx.beginPath(); ctx.moveTo(x0, Math.round(Y(0)) + .5); ctx.lineTo(x1, Math.round(Y(0)) + .5); ctx.stroke();
+  const labels = n <= 48, k0 = 1 - Math.exp(-dt * 9);
+  ctx.font = `400 ${9 * DPR}px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  const hot = [];
+  let spot = false; for (const t of st.bh.values()) if (t !== 'ivory') { spot = true; break; }
+  keys.forEach((k, i) => {
+    const tx = off + slot * i + (slot - bw) / 2;
+    let x = barX.get(k);
+    if (x === undefined || snapBars) x = tx; else { x += (tx - x) * k0; if (Math.abs(tx - x) > .4) moving = true; else x = tx; }
+    barX.set(k, x);
+    const v = st.bars.get(k), yv = Y(v), yb = Y(0), top = Math.min(yv, yb), h = Math.max(Math.abs(yb - yv), DPR);
+    const t = st.bh.get(k), u = (v - lo) / ((hi - lo) || 1);
+    ctx.fillStyle = t ? tone(t) : rgba(rampRGB(.08 + .5 * u), spot ? .38 : .92);  // gold is kept for highlights
+    ctx.beginPath(); ctx.roundRect(x, top, bw, h, v >= 0 ? [r, r, 0, 0] : [0, 0, r, r]); ctx.fill();
+    if (t) hot.push([x + bw / 2, top, v, t]);
+    if (labels) { ctx.fillStyle = t ? tone(t) : theme.dim; ctx.fillText(String(k), x + bw / 2, yb + 6 * DPR); }
+  });
+  ctx.textBaseline = 'alphabetic'; ctx.font = `500 ${15 * DPR}px ${SERIF}`;
+  if (hot.length <= 12) for (const [cx, top, v, t] of hot) { ctx.fillStyle = tone(t); ctx.fillText(fmt(v), cx, top - 7 * DPR); }
+  snapBars = false;
+  if (moving) dirty = true;
+}
 function drawBurn(){
   const m = margins(), x = m.l * DPR, W = canvas.width;
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
@@ -591,6 +730,8 @@ function draw(){
   const g = ctx.createRadialGradient(W * .55, H * .5, 0, W * .55, H * .5, Math.max(W, H) * .75);
   g.addColorStop(0, theme.glow); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   if (!P) return;
+  if (P.chart) drawCharts();
+  if (P.hasBars) drawBars();
   if (P.space === 'grid') drawGrid();
   if (P.space === 'graph') drawGraphStatic();
   drawEdges(); drawPaths(); drawPoints();
@@ -603,13 +744,13 @@ let last = performance.now();
 function tick(now){
   const dt = Math.min(.1, (now - last) / 1000); last = now;
   if (P && playing) {
-    acc += dt * SPEEDS[speedIdx];
+    acc += dt * stepSpeed();
     let n = 0;
     while (acc >= 1 && cur < P.N - 1 && n < 20000) { stepForward(); acc -= 1; n++; }
     if (cur >= P.N - 1) { setPlaying(false); acc = 0; onEnd(); }
   }
   if (P && P.dim === 3 && !drag) { view.yaw += dt * .16; dirty = true; }
-  if (dirty) { draw(); dirty = false; }
+  if (dirty) { dirty = false; draw(); }
   requestAnimationFrame(tick);
 }
 function onEnd(){
