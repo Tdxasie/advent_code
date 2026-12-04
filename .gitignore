@@ -1,0 +1,6 @@
+input.txt
+.aoc_session
+viz/
+.venv/
+__pycache__/
+.mypy_cache/
