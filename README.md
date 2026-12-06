@@ -63,6 +63,7 @@ Optional: put your adventofcode.com `session` cookie in `.aoc_session` and input
 
 | Keys | Action |
 |---|---|
+| `W` | show / hide the watch panel |
 | `Space` | play / pause |
 | `←` `→` | one frame back / forward (`Shift`: 5% of the replay) |
 | `Home` `End` | first / last frame |
@@ -112,11 +113,11 @@ for line in viz.each(lines):            # counts is drawn as bars
 
 top = viz.sorted(counts.items(), key=lambda kv: kv[1])[-3:]   # was: sorted(...)
 
-for k, v in viz.each(top):              # the 3 winners turn gold
+for k, v in viz.each(top):              # the 3 winners turn yellow
     tot *= k
 ```
 
-Same result as `sorted()`, guaranteed. If the items are bars already on screen (the keys, or `(key, value)` pairs), those bars move. Otherwise numbers (or `key(item)`) are drawn as bars of their own, on a view of their own for that step: `viz.sorted([d.weight() for d in tree.all_nodes()])` works too. On the last frame, the bar equal to the answer turns gold.
+Same result as `sorted()`, guaranteed. If the items are bars already on screen (the keys, or `(key, value)` pairs), those bars move. Otherwise numbers (or `key(item)`) are drawn as bars of their own, on a view of their own for that step: `viz.sorted([d.weight() for d in tree.all_nodes()])` works too. On the last frame, the bar equal to the answer turns yellow.
 
 ### `viz.finditer(...)`: regex matches lighting up
 
@@ -126,7 +127,7 @@ for m in viz.finditer(regexp, text):    # was: regexp.finditer(text)
     tot += int(m[1]) * int(m[2])
 ```
 
-Same matches as `finditer`. The text is shown as a block and each match lights up gold. Also accepts a pattern string: `viz.finditer(r"\d+", text)`.
+Same matches as `finditer`. The text is shown as a block and each match lights up yellow. Also accepts a pattern string: `viz.finditer(r"\d+", text)`.
 
 ### `viz.trail(pos)`: a moving trail
 
@@ -137,7 +138,7 @@ while inside(pos):
     viz.trail(pos)                      # the line grows, the head glows
 ```
 
-Several trails: `viz.trail(a, name="A")`, `viz.trail(b, name="B", tone="teal")`. Clear one: `viz.path("A", None)`.
+Several trails: `viz.trail(a, name="A")`, `viz.trail(b, name="B", tone="green")`. Clear one: `viz.path("A", None)`, or give it `id=` and `viz.clear(...)` it.
 
 ### `viz.mark(...)`: highlight cells
 
@@ -146,12 +147,54 @@ for x in viz.each(range(len(lines))):
     for y in range(len(lines[0])):
         if found(x, y):
             viz.mark((x, y))                          # one cell
-            viz.mark([(x, y), (x, y + 1)], "teal")    # several cells, another colour
+            viz.mark([(x, y), (x, y + 1)], "green")    # several cells, another colour
 ```
+
+In 3D, `viz.mark([x, y, z])` colours that point of the cloud. A point can be a list or a tuple.
 
 With a mask: `viz.mark(kernel, at=(x, y))` highlights the mask's non-empty cells, centred on `(x, y)`.
 
-Colours: `gold` (default), `teal`, `rose`, `violet`, `sky`, `moss`, `ivory`, `#hex`, `"teal@0.4"` (transparent), or a **number** (mapped onto a colour scale across the whole replay).
+### `viz.edge(a, b)`: link two points
+
+```python
+viz.edge(p, q)              # a line between two points (3D included), yellow
+viz.edge(p, q, "green")     # another colour;  viz.edge(p, q, None) removes it
+```
+
+At most 3000 edges are on screen at once. Past that, new ones aren't drawn and the run prints a warning. A big input stays readable and its replay stays small.
+
+### `id=` and `viz.clear(id)`: remove a group of drawings
+
+Every drawing function takes `id=`: `mark`, `cell(s)`, `edge`, `point(s)`, `node`, `path`, `trail`. `viz.clear(that_id)` removes everything drawn with it, in one call:
+
+```python
+for p1 in viz.each(points):
+    for p2 in points:
+        viz.edge(p1, p2, "white@0.12", id="dist")   # everything looked at, faint
+viz.clear("dist")                                  # gone
+viz.edge(a, b)                                     # only this one stays
+```
+
+Drawn and cleared in the same loop turn (like above, but with the clear inside the `p1` loop)? The drawings get a frame of their own just before the clear, so you see them, then what comes after.
+
+Heavy replays (hundreds of edges per turn on a real input) keep the first turns in full, then record 1 turn in 2, then 1 in 4... so the file stays a few MB. The last frame always has the final state.
+
+In 3D, a cloud point that `viz.mark(..., id=...)` coloured goes back to the cloud's colour when its id is cleared. `viz.clear()` with no argument still clears every cell mark.
+
+### `viz.watch(var)`: a variable in a side panel
+
+```python
+all_distances = {}
+viz.watch(all_distances)                    # or viz.watch("all_distances"); call it once, before the loop
+viz.watch(all_distances, sort="value")      # smallest values first ("key": by key, "-value": largest first)
+viz.watch(seen, queue, rows=6)              # several at once, 6 rows each
+```
+
+The panel on the right shows the type, the size and the newest entries of each variable, at every frame. Entries added since the previous frame are in yellow. The same variable can be watched twice, as is and sorted. Where it goes depends on the pane: a column on the right in a wide window, a strip above the transport bar in a narrow but tall pane (like the VS Code Replays tab), hidden in a small one. `W` or the **Watch** button shows / hides it.
+
+### Colours
+
+`yellow` (default), `green`, `red`, `blue`, `purple`, `olive`, `white`, `grey`, or `#hex`. `"green@0.4"`: 40% opaque. A **number** is mapped onto a colour scale across the whole replay. `white` is the text colour, so it's dark on the paper theme. The old names (`gold`, `teal`, `rose`, `sky`, `violet`, `moss`, `ivory`) still work.
 
 ### `viz.scan(...)`: a window sliding over the grid (masks, kernels, convolutions)
 
@@ -161,14 +204,14 @@ for x in viz.each(range(nb_cols), grid=lines[3:-3]):
         viz.scan((x, y), kernels)               # the masks, centred on (x, y), with a frame
         ...
             if matches:
-                viz.mark(kernel, at=(x, y))     # that mask stays, in gold, where it matched
+                viz.mark(kernel, at=(x, y))     # that mask stays, in yellow, where it matched
 ```
 
-`kernels` can be one 2D mask or a list of them. Empty cells (`"\x00"`, `""`, `" "`, `"."`, `0`, `None`) are left out. Only some calls become frames, so a call per cell stays cheap. Colour of the window: `viz.scan(..., tone="rose@0.4")`.
+`kernels` can be one 2D mask or a list of them. Empty cells (`"\x00"`, `""`, `" "`, `"."`, `0`, `None`) are left out. Only some calls become frames, so a call per cell stays cheap. Colour of the window: `viz.scan(..., tone="red@0.4")`.
 
 ### `viz.sprite(a, b)`: a span on the printed screen's beam row
 
-When your code prints pixel art (rows of `#` and `.`, like a CRT), the screen is drawn on its own as it's printed, with the beam in rose. `sprite` adds a span of columns on the row the beam is on:
+When your code prints pixel art (rows of `#` and `.`, like a CRT), the screen is drawn on its own as it's printed, with the beam in red. `sprite` adds a span of columns on the row the beam is on:
 
 ```python
 for cycle, val in viz.each(enumerate(reg_vals)):
@@ -194,7 +237,8 @@ ranges = merge(ranges)
 | `counts = {3: 12, 7: 4}` (number → number) | bars |
 | `X_values = [1, 1, 4, ...]` a list of numbers that keeps growing (`append`) | bars, index → value (a list rebuilt on every line doesn't count) |
 | `seen = {(r, c), ...}` / `dist = {(r, c): 4}` | coloured cells (by value for numbers) |
-| a tree (`treelib.Tree`, or anything with `.nodes`, `.parent()`, `.root`) | drawn radially as it grows; the node a variable points at (`current_node`) lights up, with the path to it from the root in gold |
+| `points = [[x, y, z], ...]` (lists or tuples of 3 numbers) | a 3D cloud (drag to turn it); the point you loop over is lit in white |
+| a tree (`treelib.Tree`, or anything with `.nodes`, `.parent()`, `.root`) | drawn radially as it grows; the node a variable points at (`current_node`) lights up, with the path to it from the root in yellow |
 | printed pixel art (rows of `#` / `.`, any prefix ignored) | drawn as a screen while it prints, with the beam; earlier bars step aside |
 | the last `print(...)` | the answer, shown at the end (if the output ends on pixel art: the last printed line with a digit in it) |
 

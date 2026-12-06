@@ -27,9 +27,12 @@ import linecache
 import math
 import os
 import pathlib
+import heapq
+import itertools
 import re
 import sys
 import webbrowser
+from collections import deque
 
 __all__ = ["Viz", "viz"]
 __version__ = "1.0"
@@ -63,15 +66,32 @@ def _id(v):
     """Node / point identifiers must survive JSON: str or int."""
     if isinstance(v, str) or (isinstance(v, int) and not isinstance(v, bool)):
         return v
-    if isinstance(v, tuple):
+    if isinstance(v, (tuple, list)):  # [x, y, z] and (x, y, z) are the same point
         return ",".join(map(str, v))
     if isinstance(v, complex):
         return f"{_num(v.real)},{_num(v.imag)}"
     return str(v)
 
 
+# simple names -> the palette's own names (the old ones still work)
+_COLOURS = {
+    "yellow": "gold",
+    "green": "teal",
+    "red": "rose",
+    "purple": "violet",
+    "blue": "sky",
+    "olive": "moss",
+    "white": "ivory",
+    "grey": "mute",
+    "gray": "mute",
+}
+
+
 def _tone(t):
-    if t is None or isinstance(t, str):
+    if isinstance(t, str):
+        name, at, alpha = t.partition("@")
+        return _COLOURS.get(name, name) + at + alpha
+    if t is None:
         return t
     return _num(t)  # numeric tones are auto-normalised across the whole trace
 
@@ -176,6 +196,92 @@ def _is_coord(k):
         and len(k) == 2
         and all(isinstance(c, int) and not isinstance(c, bool) for c in k)
     )
+
+
+def _short(v, n=36):
+    if isinstance(v, float):
+        t = f"{v:.6g}"
+    elif isinstance(v, str):
+        t = repr(v)
+    else:
+        t = repr(v)
+    return t if len(t) <= n else t[: n - 1] + "\u2026"
+
+
+def _watch_view(v, w):
+    """What the side panel shows for one watched variable: a type line and a few rows."""
+    rows, sort = w["rows"], w["sort"]
+    if isinstance(v, (dict, list, tuple, set, frozenset, deque)):
+        n = len(v)
+        is_map = isinstance(v, dict)
+        before = w["len"]
+        w["len"] = n
+        if sort and n:
+            items = (
+                list(v.items())
+                if is_map
+                else (
+                    list(enumerate(v))
+                    if not isinstance(v, (set, frozenset))
+                    else [(None, x) for x in v]
+                )
+            )
+            by = (lambda kv: kv[0]) if sort.lstrip("-") == "key" else (lambda kv: kv[1])
+            try:
+                pick = (heapq.nlargest if sort.startswith("-") else heapq.nsmallest)(
+                    rows, items, key=by
+                )
+            except TypeError:  # values that don't compare
+                pick = items[:rows]
+            new = set()
+        elif isinstance(v, (set, frozenset)):
+            pick, new = [(None, x) for x in itertools.islice(v, rows)], set()
+        else:  # newest last: the tail, in order
+            if is_map:
+                tail = list(itertools.islice(reversed(v.items()), rows))[::-1]
+                pick = tail
+            else:
+                start = max(0, n - rows)
+                pick = [(i, v[i]) for i in range(start, n)]
+            first_new = n - len(pick)
+            new = {
+                i
+                for i in range(len(pick))
+                if before is not None and first_new + i >= before
+            }
+        out = [
+            [None if k is None else _short(k), _short(x), 1 if i in new else 0]
+            for i, (k, x) in enumerate(pick)
+        ]
+        view = {
+            "t": type(v).__name__,
+            "n": n,
+            "rows": out,
+            "more": max(0, n - len(out)),
+        }
+        if sort:
+            view["s"] = 1  # sorted: a short panel keeps the first rows, not the newest
+        return view
+    return {"t": type(v).__name__, "rows": [[None, _short(v, 60), 0]]}
+
+
+def _is_vec(p):
+    """One point written as a list/tuple of 2 or 3 numbers: [162, 817, 812], (3, 4)."""
+    return (
+        isinstance(p, (list, tuple)) and 2 <= len(p) <= 3 and all(_is_num(c) for c in p)
+    )
+
+
+def _is_cloud(v):
+    """A list / set of 3D points ([[x, y, z], ...]): junction boxes, beacons, particles."""
+    if not isinstance(v, (list, tuple, set, frozenset)) or not 2 <= len(v) <= 20000:
+        return False
+    it = iter(v)
+    for _ in range(min(12, len(v))):
+        p = next(it)
+        if not (_is_vec(p) and len(p) == 3):
+            return False
+    return True
 
 
 def _is_coord_coll(v):
@@ -362,9 +468,16 @@ class Viz:
         self._temp_bars = (
             []
         )  # bars viz.sorted drew itself (removed when the next step starts)
-        self._list_len, self._list_ok = (
-            {},
-            set(),
+        self._list_len, self._list_ok = {}, set()
+        self._clouds, self._lit, self._cur3 = {}, set(), None
+        self._edge_live, self._edge_warned = set(), False
+        self._groups, self._fresh = {}, set()
+        self._watched = {}
+        self._npush = 0
+        self._nops, self._budget, self._budget_step = (
+            0,
+            self.OPS_BUDGET,
+            self.OPS_BUDGET // 2,
         )  # numeric lists seen growing (drawn as bars)
         if self.on:
             atexit.register(self._atexit)
@@ -397,6 +510,11 @@ class Viz:
     def _squash(ops):
         """Drop ops made redundant by a later op of the same kind/id."""
         last, keep = {}, []
+        cut = max((i for i, op in enumerate(ops) if op[0] == "E"), default=-1)
+        if cut > 0:  # edges drawn before a clear("edges") never show
+            ops = [
+                op for i, op in enumerate(ops) if i >= cut or op[0] not in ("e", "E")
+            ]
         for i, op in enumerate(ops):
             k = op[0]
             if k in ("p", "P"):
@@ -470,14 +588,20 @@ class Viz:
         return self
 
     # ------------------------------------------------------------------ marks
-    def cell(self, p, tone="a"):
-        """Colour one grid cell (tone=None clears it)."""
-        if not self.on:
-            return self
-        self._cells = True
-        return self._op("c", _tone(tone), self._pt(p)[:2])
+    def _grp(self, id, kind, *items):
+        """Remember what was drawn under an id, so viz.clear(id) can remove it."""
+        if id is not None:
+            # value: the frame it was drawn in (pending until the next _push)
+            self._groups.setdefault(id, {}).setdefault(kind, {}).update(
+                dict.fromkeys(items, self._npush)
+            )
+            self._fresh.add(id)
 
-    def cells(self, points, tone="a"):
+    def cell(self, p, tone="a", *, id=None):
+        """Colour one grid cell (tone=None clears it)."""
+        return self.cells([p], tone, id=id)
+
+    def cells(self, points, tone="a", *, id=None):
         """Colour many cells at once — much cheaper than a loop of cell()."""
         if not self.on:
             return self
@@ -485,17 +609,80 @@ class Viz:
         if flat:
             self._cells = True
             self._op("c", _tone(tone), flat)
+            self._grp(id, "c", *zip(flat[::2], flat[1::2]))
         return self
 
-    def clear(self, points=None):
-        """Clear some cells, or all cell marks when called with no argument."""
+    def clear(self, points=None, *, id=None):
+        """viz.clear("name"): remove everything drawn with id="name".
+        viz.clear(): all cell marks.  viz.clear([cells]): those cells."""
         if not self.on:
             return self
+        if (
+            id is None
+            and isinstance(points, (str, int))
+            and not isinstance(points, bool)
+            and points in self._groups
+        ):
+            id, points = points, None
+        if id is not None:
+            return self._clear_group(id)
+        if points == "edges":  # every edge drawn with viz.edge()
+            self._ops = [
+                op for op in self._ops if op[0] not in ("e", "E")
+            ]  # they'd be wiped anyway
+            self._edge_live = set()
+            return self._op("E")
         return (
             self._op("C")
             if points is None
             else self._op("c", None, self._flat(points, 2))
         )
+
+    def _clear_group(self, id):
+        g = self._groups.pop(id, None)
+        if not g:
+            return self
+        if id in self._fresh and (self._tick + 1) % self._every == 0:
+            # drawn and cleared in the same loop turn: show them in a frame of their own first,
+            # or they'd never be seen (only for turns that get recorded, so files stay small)
+            self._push()
+        # what was drawn since the last recorded frame and never shown: just drop those ops
+        now = self._npush
+        e_new = {k for k, f in g.get("e", {}).items() if f == now}
+        n_new = {k for k, f in g.get("n", {}).items() if f == now}
+        p_new = {k for k, f in g.get("p", {}).items() if f == now}
+        if e_new or n_new or p_new:
+            self._ops = [
+                op
+                for op in self._ops
+                if not (
+                    (op[0] == "e" and (op[1], op[2]) in e_new)
+                    or (op[0] in ("n", "N") and op[1] in n_new)
+                    or (op[0] in ("p", "pa", "P") and op[1] in p_new)
+                )
+            ]
+        if g.get("c"):
+            self._op("c", None, [v for xy in g["c"] for v in xy])
+        for a, b in g.get("e", ()):
+            self._edge_live.discard((a, b))
+            if (a, b) not in e_new:
+                self._op("e", a, b, None)
+        for name in g.get("p", ()):
+            if name not in p_new:
+                self._op("P", name)
+        for name in g.get("n", ()):
+            if name not in n_new:
+                self._op("N", name)
+        for name, pos in g.get(
+            "m3", {}
+        ).items():  # a cloud point: back to the cloud's colour
+            self._lit.discard(name)
+            tone = next((t for t, pts in self._clouds.values() if name in pts), None)
+            if tone is None:
+                self._op("N", _id(name))
+            else:
+                self.point(name, pos, tone)
+        return self
 
     def set(self, p, ch):
         """Change a character of the base grid (doors opening, boxes moving, ...)."""
@@ -504,7 +691,7 @@ class Viz:
         x, y = self._pt(p)[:2]
         return self._op("g", x, y, str(ch)[:1] or " ")
 
-    def path(self, name, points, tone="path", *, append=False, head=True):
+    def path(self, name, points, tone="path", *, append=False, head=True, id=None):
         """A polyline, replaced each time you call it with the same name.
         append=True adds points to its end instead (much smaller traces for
         long, growing trails). points=None removes it. In a graph scene,
@@ -517,6 +704,7 @@ class Viz:
             coords = [_id(n) for n in points]
         else:
             coords = self._flat(points)
+        self._grp(id, "p", _id(name))
         op = ["pa" if append else "p", _id(name), _tone(tone), coords]
         if (
             not head
@@ -524,13 +712,14 @@ class Viz:
             op.append(0)
         return self._op(*op)
 
-    def point(self, name, pos=None, tone="a", label=None):
+    def point(self, name, pos=None, tone="a", label=None, *, id=None):
         """A dot (robot, particle, node...). Re-call with the same name to move it.
         In a graph scene pos can be omitted. tone=None removes it."""
         if not self.on:
             return self
         if tone is None:
             return self._op("N", _id(name))
+        self._grp(id, "n", _id(name))
         return self._op(
             "n",
             _id(name),
@@ -539,24 +728,43 @@ class Viz:
             None if label is None else str(label),
         )
 
-    def points(self, items, tone="a"):
+    def points(self, items, tone="a", *, id=None):
         """Many dots: a {name: pos} dict, or a list of positions (named by index)."""
         if not self.on:
             return self
         it = items.items() if isinstance(items, dict) else enumerate(items)
         for k, p in it:
-            self.point(k, p, tone)
+            self.point(k, p, tone, id=id)
         return self
 
-    def node(self, name, tone="a", label=None):
+    def node(self, name, tone="a", label=None, *, id=None):
         """Highlight a graph node."""
-        return self.point(name, None, tone, label)
+        return self.point(name, None, tone, label, id=id)
 
-    def edge(self, a, b, tone="a"):
+    EDGE_CAP = 3000
+
+    def edge(self, a, b, tone="a", *, id=None):
         """Highlight an edge between two nodes/points (tone=None un-highlights)."""
         if not self.on:
             return self
-        return self._op("e", _id(a), _id(b), _tone(tone))
+        key = (_id(a), _id(b))
+        if tone is None:
+            self._edge_live.discard(key)
+        elif key not in self._edge_live:
+            if (
+                len(self._edge_live) >= self.EDGE_CAP
+            ):  # past that it's a white blob and a huge file
+                if not self._edge_warned:
+                    print(
+                        f"aocviz: more than {self.EDGE_CAP} edges on screen, the next ones aren't drawn"
+                        " (draw them with id=... and viz.clear(that id) to make room)",
+                        file=sys.__stderr__,
+                    )
+                    self._edge_warned = True
+                return self
+            self._edge_live.add(key)
+        self._grp(id, "e", key)
+        return self._op("e", key[0], key[1], _tone(tone))
 
     # --------------------------------------------------------------- narration
     def caption(self, text):
@@ -580,8 +788,24 @@ class Viz:
         self._tick += 1
         if self._tick % self._every:
             return self
+        return self._push()
+
+    OPS_BUDGET = (
+        50_000  # drawing ops in a replay before turns start being skipped (~2.5 MB)
+    )
+
+    def _push(self):
         self._frames.append(self._ops)
+        self._nops += len(self._ops)
+        self._npush += 1
+        if self._nops > self._budget:
+            # heavy frames (hundreds of edges per turn...): record 1 turn in 2, then 1 in 4...
+            # the start stays in full detail, the rest gets sparser, the file stays small
+            self._every *= 2
+            self._budget += self._budget_step
+            self._budget_step = max(1, self._budget_step // 2)
         self._ops = []
+        self._fresh = set()
         if len(self._frames) > self._max:
             self._compact()
         return self
@@ -600,19 +824,30 @@ class Viz:
             self.meta["title"] = str(text)
         return self
 
-    def mark(self, where, tone="gold", at=None):
+    def mark(self, where, tone="gold", at=None, *, id=None):
         """Highlight one cell or many: (row, col), complex, or a list/set of them.
         With at=(row, col), `where` is a 2D mask (e.g. a kernel), centred there."""
         if not self.on:
             return self
         if at is not None:
-            return self.cells(self._mask_cells(where, at), tone)
-        many = isinstance(where, (list, set, frozenset)) or (
+            return self.cells(self._mask_cells(where, at), tone, id=id)
+        if _is_vec(where):  # one point, even written as a list: [x, y] / [x, y, z]
+            where = [where]
+        elif not isinstance(where, (list, set, frozenset, tuple)) or (
             isinstance(where, tuple)
-            and where
-            and isinstance(where[0], (tuple, list, complex))
-        )
-        return self.cells(where, tone) if many else self.cell(where, tone)
+            and not isinstance(where[0], (tuple, list, complex))
+        ):
+            where = [where]  # one cell: (r, c) or a complex
+        flat, deep = [], []
+        for p in where:
+            (deep if _is_vec(p) and len(p) == 3 else flat).append(p)
+        for p in deep:  # 3D: the point of the cloud at those coordinates changes colour
+            self.point(tuple(p), p, tone)
+            self._lit.add(tuple(p))
+            if id is not None:
+                self._groups.setdefault(id, {}).setdefault("m3", {})[tuple(p)] = list(p)
+                self._fresh.add(id)
+        return self.cells(flat, tone, id=id) if flat else self
 
     def step(self, title):
         """Start a new step of the replay by hand (each() and sorted() do it for you)."""
@@ -720,12 +955,12 @@ class Viz:
             self._snapshot(frame.f_locals, self._ticks - 1, None, None)
         return self
 
-    def trail(self, pos, name="trail", tone="gold"):
+    def trail(self, pos, name="trail", tone="gold", *, id=None):
         """Extend a moving trail by one position (guard, robot, cursor...).
         The head glows; several trails can coexist with different names."""
         if not self.on:
             return self
-        return self.path(name, [pos], tone, append=True)
+        return self.path(name, [pos], tone, append=True, id=id)
 
     def finditer(self, pattern, text, flags=0):
         """Drop-in for re.finditer / regex.finditer(text). Same matches; the text
@@ -898,6 +1133,8 @@ class Viz:
         self._update_cells(f_locals, track)
         self._update_tree(f_locals, item, track)
         self._update_screen()
+        self._update_cloud(f_locals, item, track)
+        self._update_watch(f_locals)
         bar = self._bar_key(item)
         if spot and bar is not None:
             self._op("bh", "gold", [bar])
@@ -921,6 +1158,85 @@ class Viz:
             self.frame()  # your viz.caption(...) from this iteration wins over the automatic one
         else:
             self.frame(caption)
+
+    def _update_cloud(self, f_locals, item, track):
+        """Lists of 3D points become a cloud you can turn; the point being looped over is lit."""
+        for name, v in f_locals.items():
+            if (
+                (track and name not in track)
+                or name.startswith("_")
+                or v is item
+                or not _is_cloud(v)
+            ):
+                continue
+            entry = self._clouds.get(name)
+            if entry is None:
+                entry = self._clouds[name] = [
+                    _COLL_TONES[len(self._clouds) % len(_COLL_TONES)],
+                    set(),
+                ]
+            tone, prev = entry
+            now = {tuple(p) for p in v}
+            for p in now - prev:
+                if (
+                    p not in self._lit
+                ):  # a point your viz.mark() coloured keeps its colour
+                    self.point(p, p, tone)
+            for p in prev - now:
+                self.point(p, None, None)
+            entry[1] = now
+        if self._clouds and _is_vec(item) and len(item) == 3:
+            self.point("→", item, "ivory")  # the current point
+            self._cur3 = tuple(item)
+
+    # ------------------------------------------------------------------ watch
+    def watch(self, *targets, rows=10, sort=None):
+        """Show variables in a side panel, refreshed at every frame.
+
+        viz.watch("all_distances")            by name (or pass the variable itself)
+        viz.watch(seen, queue, rows=6)        several, 6 rows each
+        viz.watch(dists, sort="value")        smallest values first ("key": by key;
+                                              "-value" / "-key": largest first)
+        Dicts and lists show their newest entries (new ones highlighted)."""
+        if not self.on:
+            return self
+        caller = sys._getframe(1).f_locals
+        for t in targets:
+            if isinstance(t, str):
+                name, ref = t, caller.get(t)
+            else:  # the variable itself: find its name where watch() was called
+                name = next(
+                    (k for k, v in caller.items() if v is t and not k.startswith("_")),
+                    None,
+                )
+                name, ref = name or type(t).__name__, t
+            if sort:  # the same variable can be watched twice: as is, and sorted
+                name = f"{name} \u00b7 {sort}"
+            self._watched[name] = {
+                "ref": ref,
+                "rows": rows,
+                "sort": sort,
+                "len": None,
+                "last": None,
+                "var": name.split(" \u00b7 ")[0],
+            }
+        return self
+
+    def _update_watch(self, f_locals):
+        if not self._watched or (self._tick + 1) % self._every:
+            return  # only for frames that get recorded: sorting a big dict isn't free
+        for name, w in self._watched.items():
+            var = w["var"]
+            if (
+                var in f_locals
+            ):  # re-read by name: follows the variable if it's reassigned
+                w["ref"] = f_locals[var]
+            v = w["ref"]
+            payload = _watch_view(v, w)
+            key = repr(payload)
+            if key != w["last"]:
+                w["last"] = key
+                self._op("w", name, payload)
 
     def _frames_have_bars(self):
         return any(op[0] == "b" for ops in self._frames for op in ops) or any(
