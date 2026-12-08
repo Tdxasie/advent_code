@@ -640,18 +640,39 @@ def rebuild_viz(year, focus=None):
     return None
 
 
+def server_ask(what, page):
+    """Ask the local server something about a page (None if it can't answer)."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/{what}?page={urllib.parse.quote(page)}", timeout=0.5) as r:
+            return r.read().decode()
+    except OSError:
+        return None
+
+
 def cmd_viz(args):
     index = rebuild_viz(args.year)
     if index is None:
         sys.exit(f"no replays for {args.year} yet: run a solution that uses aocviz first")
     if not args.browser and vscode_request("replays", year=args.year):
         return
-    url = link(f"/viz/{args.year}/")
-    if url:
-        print(f"replays: {url}")
-    if args.browser:
-        import webbrowser
-        webbrowser.open(url or index.resolve().as_uri())
+    page = f"/viz/{args.year}/"
+    url = link(page)
+    if not args.browser:
+        if url:
+            print(f"replays: {url}")
+        return
+    if url and server_ask("__tabs", page) is None:  # a server from an older aoc: restart it
+        server_ask("__stop", "")
+        time.sleep(0.3)
+        url = link(page)
+    tabs = server_ask("__tabs", page) if url else None
+    if tabs and tabs != "0":  # already open in the browser: point at it instead of opening another
+        server_ask("__poke", page)
+        print(f"the replays are already open in your browser: its tab title is flashing \u2605 here \u2605  ({url})")
+        return
+    import webbrowser
+    print(f"replays: {url or index}")
+    webbrowser.open(url or index.resolve().as_uri())
 
 
 # ---------------------------------------------------------------- entry point
@@ -710,7 +731,7 @@ def main():
     p.set_defaults(fn=cmd_p2)
 
     p = sub.add_parser("viz", help="open the replays")
-    p.add_argument("--browser", action="store_true", help="in the browser instead of VS Code")
+    p.add_argument("-b", "--browser", action="store_true", help="in your browser instead of VS Code (reuses a tab already open)")
     p.set_defaults(fn=cmd_viz)
 
     for stream in (sys.stdout, sys.stderr):  # a console that can't print ★ shows ? instead of crashing

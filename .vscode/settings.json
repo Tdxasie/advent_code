@@ -1,3 +1,15 @@
 {
-	"aoc.runOnSave": true
+	"aoc.runOnSave": true,
+	"ruff.lint.enable": false,
+	"ruff.organizeImports": false,
+	"ruff.fixAll": false,
+	"ruff.showSyntaxErrors": false,
+	"ruff.codeAction.disableRuleComment.enable": false,
+	"ruff.codeAction.fixViolation.enable": false,
+	"workbench.browser.autoReloadOnFileChange": true,
+
+	"[python]": {
+	"editor.defaultFormatter": "charliermarsh.ruff",
+	"editor.formatOnSave": true
+	}
 }

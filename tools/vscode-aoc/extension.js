@@ -207,6 +207,7 @@ function render(kind) {
 }
 // PNG / video from the player: webviews can't download, they hand the file over
 async function saveExport(msg) {
+  if (msg && msg.type === 'browser') return vscode.commands.executeCommand('aoc.replaysBrowser');
   if (!msg || msg.type !== 'save') return;
   const dir = path.join(root, 'viz', String(replaysYear || currentYear()), 'exports');
   fs.mkdirSync(dir, { recursive: true });
@@ -367,6 +368,7 @@ function registerCommands() {
   cmd('aoc.part2', () => { const t = need(); if (t) aoc(`-y ${t.year} p2 ${t.day}`); });
   cmd('aoc.puzzle', () => showPanel('puzzle', true));
   cmd('aoc.replays', () => showPanel('replays', true));
+  cmd('aoc.replaysBrowser', () => aoc(`-y ${replaysYear || currentYear()} viz --browser`));  // reuses a tab already open
   cmd('aoc.toggleRunOnSave', async () => {
     await cfg().update('runOnSave', !cfg().get('runOnSave'), vscode.ConfigurationTarget.Workspace);
     updateBar();

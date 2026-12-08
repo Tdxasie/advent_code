@@ -26,12 +26,14 @@ import json
 import linecache
 import math
 import os
-import pathlib
 import heapq
 import itertools
+import pathlib
+import random
 import re
 import sys
 import webbrowser
+import zlib
 from collections import deque
 
 __all__ = ["Viz", "viz"]
@@ -220,11 +222,9 @@ def _watch_view(v, w):
             items = (
                 list(v.items())
                 if is_map
-                else (
-                    list(enumerate(v))
-                    if not isinstance(v, (set, frozenset))
-                    else [(None, x) for x in v]
-                )
+                else list(enumerate(v))
+                if not isinstance(v, (set, frozenset))
+                else [(None, x) for x in v]
             )
             by = (lambda kv: kv[0]) if sort.lstrip("-") == "key" else (lambda kv: kv[1])
             try:
@@ -260,9 +260,66 @@ def _watch_view(v, w):
             "more": max(0, n - len(out)),
         }
         if sort:
-            view["s"] = 1  # sorted: a short panel keeps the first rows, not the newest
+            view["s"] = (
+                sort  # sorted: a short panel keeps the first rows, not the newest
+            )
         return view
     return {"t": type(v).__name__, "rows": [[None, _short(v, 60), 0]]}
+
+
+def _common(a, b):
+    """Lengths of the common prefix and suffix of two strings (they don't overlap)."""
+    n = min(len(a), len(b))
+    lo, hi = 0, n  # binary search on slices: the compares run in C
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if a[:mid] == b[:mid]:
+            lo = mid
+        else:
+            hi = mid - 1
+    p = lo
+    lo, hi = 0, n - p
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if a[len(a) - mid :] == b[len(b) - mid :]:
+            lo = mid
+        else:
+            hi = mid - 1
+    return p, lo
+
+
+def _spans(mark, n=None):
+    """viz.text(mark=...): (i, j), [(i, j), ...], a slice, a re.Match, or a list of those."""
+    if mark is None:
+        return []
+    if isinstance(mark, (slice, tuple)) or hasattr(mark, "span"):
+        mark = [mark]
+    out = []
+    for m in mark:
+        if hasattr(m, "span"):
+            m = m.span()
+        elif isinstance(m, slice):
+            if (
+                m.step not in (None, 1) and n is not None
+            ):  # s[::k]: every character it takes
+                out += [[i, i + 1] for i in range(*m.indices(n))]
+                continue
+            m = (m.start or 0, m.stop)
+        elif isinstance(m, int):
+            m = (m, m + 1)
+        out.append([int(m[0]), None if m[1] is None else int(m[1])])
+    return out
+
+
+def _find_all(s, sub, n):
+    out, i = [], 0
+    while sub and len(out) < n:
+        k = s.find(sub, i)
+        if k < 0:
+            break
+        out.append(k)
+        i = k + len(sub)
+    return out
 
 
 def _is_vec(p):
@@ -321,6 +378,17 @@ def _looks_like_map(rows):
     return w >= 5 and same >= 0.9 * len(rows) and 1 / 8 <= len(rows) / w <= 8
 
 
+def _is_listing(it):
+    """A list of strings worth showing as lines: not too many, not too big."""
+    return (
+        isinstance(it, (list, tuple))
+        and 2 <= len(it) <= 20000
+        and all(isinstance(x, str) for x in it[:200])
+        and all(isinstance(x, str) for x in it)
+        and sum(min(len(x), 400) for x in it) <= 600_000
+    )
+
+
 def _find_rows(f_locals):
     """The input as a list of strings: `lines` first, else any list of str."""
     cand = f_locals.get("lines")
@@ -348,8 +416,7 @@ def _is_tree(v):
 
 def _radial_layout(parent):
     """Positions for a tree given {node: parent}: the root in the middle, one ring per
-    level, leaves spread evenly around the circle and each parent between its children.
-    """
+    level, leaves spread evenly around the circle and each parent between its children."""
     import math
 
     kids = {}
@@ -465,14 +532,13 @@ class Viz:
         self._ticks, self._tick_loops = 0, set()
         self._scans, self._scan_used, self._masks, self._alias = 0, False, {}, {}
         self._tree_ref, self._tree_parent, self._tree_cursor = None, {}, None
-        self._temp_bars = (
-            []
-        )  # bars viz.sorted drew itself (removed when the next step starts)
+        self._temp_bars = []  # bars viz.sorted drew itself (removed when the next step starts)
         self._list_len, self._list_ok = {}, set()
         self._clouds, self._lit, self._cur3 = {}, set(), None
         self._edge_live, self._edge_warned = set(), False
         self._groups, self._fresh = {}, set()
-        self._watched = {}
+        self._watched, self._explore = {}, {}
+        self._tapes, self._tape_seen = {}, {}
         self._npush = 0
         self._nops, self._budget, self._budget_step = (
             0,
@@ -515,18 +581,30 @@ class Viz:
             ops = [
                 op for i, op in enumerate(ops) if i >= cut or op[0] not in ("e", "E")
             ]
+        first = {}
         for i, op in enumerate(ops):
             k = op[0]
             if k in ("p", "P"):
                 last[("p", op[1])] = i
             elif k in ("t", "s"):
                 last[(k, op[1] if k == "s" else 0)] = i
+            elif k == "e":  # an edge: only its last state counts
+                last[("e", op[1], op[2])] = i
+                first.setdefault(("e", op[1], op[2]), op)
         for i, op in enumerate(ops):
             k = op[0]
+            if k == "e":
+                key = ("e", op[1], op[2])
+                if last[key] != i or (op[3] is None and first[key][3] is not None):
+                    continue  # drawn then removed within these frames: as if it never was
+                keep.append(op)
+                continue
             key = (
                 ("p", op[1])
                 if k in ("p", "P")
-                else (k, op[1] if k == "s" else 0) if k in ("t", "s") else None
+                else (k, op[1] if k == "s" else 0)
+                if k in ("t", "s")
+                else None
             )
             if key is None or last[key] == i:
                 keep.append(op)
@@ -791,23 +869,22 @@ class Viz:
         return self._push()
 
     OPS_BUDGET = (
-        50_000  # drawing ops in a replay before turns start being skipped (~2.5 MB)
+        120_000  # drawing ops kept in a replay (~5 MB): past that, frames get merged
     )
 
     def _push(self):
         self._frames.append(self._ops)
         self._nops += len(self._ops)
         self._npush += 1
-        if self._nops > self._budget:
-            # heavy frames (hundreds of edges per turn...): record 1 turn in 2, then 1 in 4...
-            # the start stays in full detail, the rest gets sparser, the file stays small
-            self._every *= 2
-            self._budget += self._budget_step
-            self._budget_step = max(1, self._budget_step // 2)
         self._ops = []
         self._fresh = set()
-        if len(self._frames) > self._max:
+        # too many frames, or too heavy (hundreds of edges per turn...): merge them two by two
+        # and record 1 turn in 2 from now on. The whole run stays covered evenly, just coarser.
+        while len(self._frames) > self._max or (
+            self._nops > self.OPS_BUDGET and len(self._frames) > 64
+        ):
             self._compact()
+            self._nops = sum(len(f) for f in self._frames)
         return self
 
     def answer(self, value):
@@ -1040,7 +1117,7 @@ class Viz:
             and all(self._bar_key(x) is not None for x in iterable[:5000])
         )
         self._loop_hl = None
-        i, item, started = -1, None, False
+        i, item, started, listing = -1, None, False, False
         for i, item in enumerate(iterable):
             yield item
             # we are resumed here once the loop body for `item` has run
@@ -1048,10 +1125,23 @@ class Viz:
                 frame = sys._getframe(1)
                 if not started:
                     self._setup_grid(frame.f_locals, grid, n)
+                    listing = "grid" not in self.meta and _is_listing(iterable)
+                    if listing:  # lines that aren't a map: shown as a listing, the current one lit
+                        self._op(
+                            "L",
+                            [
+                                l if len(l) <= 400 else l[:399] + "\u2026"
+                                for l in iterable
+                            ],
+                        )
                     started = True
+                if listing:
+                    self._op("Lc", i)
                 self._snapshot(frame.f_locals, i, item, track, spot)
         if started and i >= 0 and i % step and not (n and i == n - 1):
             self._snapshot(sys._getframe(1).f_locals, i, item, track, spot)
+        if listing:
+            self._op("Lc", None)  # the loop is over: no current line
         if getattr(self, "_cursor", False):  # nor does the row cursor
             self.path("cursor", None)
             self._cursor = False
@@ -1108,11 +1198,9 @@ class Viz:
                 comps = (
                     [item]
                     if _is_num(item)
-                    else (
-                        [c for c in item if _is_num(c)]
-                        if isinstance(item, tuple)
-                        else []
-                    )
+                    else [c for c in item if _is_num(c)]
+                    if isinstance(item, tuple)
+                    else []
                 )
                 for n_, c in enumerate(comps):
                     seen = self._alias.setdefault(key, {}).setdefault(
@@ -1135,6 +1223,7 @@ class Viz:
         self._update_screen()
         self._update_cloud(f_locals, item, track)
         self._update_watch(f_locals)
+        self._update_tapes(f_locals, item, track)
         bar = self._bar_key(item)
         if spot and bar is not None:
             self._op("bh", "gold", [bar])
@@ -1189,6 +1278,27 @@ class Viz:
             self.point("→", item, "ivory")  # the current point
             self._cur3 = tuple(item)
 
+    # ------------------------------------------------------------------ colours
+    PALETTE = ["yellow", "green", "red", "purple", "blue", "olive"]
+
+    def col(self, key="random", alpha=None):
+        """A colour from the palette, ready to pass as a tone.
+
+        viz.col(i)            the i-th colour, looping (i % 6)
+        viz.col("random")     a random one
+        viz.col(name)         any other value (str, tuple...): always the same colour for it
+        viz.col(i, 0.4)       with transparency"""
+        pal = self.PALETTE
+        if isinstance(key, bool):
+            key = int(key)
+        if isinstance(key, int):
+            c = pal[key % len(pal)]
+        elif key == "random":
+            c = random.choice(pal)
+        else:  # stable from one run to the next (hash() of a str isn't)
+            c = pal[zlib.crc32(repr(key).encode()) % len(pal)]
+        return c if alpha is None else f"{c}@{alpha}"
+
     # ------------------------------------------------------------------ watch
     def watch(self, *targets, rows=10, sort=None):
         """Show variables in a side panel, refreshed at every frame.
@@ -1222,9 +1332,15 @@ class Viz:
             }
         return self
 
-    def _update_watch(self, f_locals):
-        if not self._watched or (self._tick + 1) % self._every:
+    EXPLORE_EXACT = (
+        5000  # up to this size, every change is caught (values changed in place too)
+    )
+    EXPLORE_CAP = 50000  # entries kept for the explorer, per variable
+
+    def _update_watch(self, f_locals, force=False):
+        if not self._watched or (not force and (self._tick + 1) % self._every):
             return  # only for frames that get recorded: sorting a big dict isn't free
+        done = set()
         for name, w in self._watched.items():
             var = w["var"]
             if (
@@ -1233,10 +1349,277 @@ class Viz:
                 w["ref"] = f_locals[var]
             v = w["ref"]
             payload = _watch_view(v, w)
+            payload["v"] = var
             key = repr(payload)
             if key != w["last"]:
                 w["last"] = key
                 self._op("w", name, payload)
+            if var not in done:  # the explorer's data: once per variable, as changes
+                done.add(var)
+                self._explore_diff(var, v)
+
+    def _explore_diff(self, var, v):
+        ex = self._explore.setdefault(
+            var, {"obj": None, "shadow": None, "len": 0, "cut": False}
+        )
+        kinds = (dict, list, tuple, set, frozenset, deque)
+        if not isinstance(v, kinds):
+            if ex["shadow"] is not None:
+                ex.update(obj=None, shadow=None, len=0)
+                self._op("wd", var, {"reset": 1})
+            return
+        n, cap = len(v), self.EXPLORE_CAP
+        reset = ex["shadow"] is None or ex["obj"] is not v
+        diff = {}
+        if (
+            not reset
+            and n > self.EXPLORE_EXACT
+            and isinstance(v, (dict, list, tuple))
+            and n >= ex["len"]
+        ):
+            # big and growing: only the new entries (cheap; in-place changes to old ones are missed)
+            start = ex["len"]
+            if isinstance(v, dict):
+                new = list(itertools.islice(reversed(v.items()), n - start))[::-1]
+            else:
+                new = [(i, v[i]) for i in range(start, n)]
+            sets = []
+            for k, x in new:
+                kr = (
+                    k
+                    if isinstance(k, int) and not isinstance(v, dict)
+                    else _short(k, 120)
+                )
+                if len(ex["shadow"]) >= cap:
+                    ex["cut"] = True
+                    break
+                ex["shadow"][kr] = vr = _short(x, 200)
+                sets.append([kr, vr])
+            if sets:
+                diff["set"] = sets
+        elif n > cap * 2 and not reset:
+            pass  # too big to re-read at every frame: the explorer keeps what it has
+        else:  # re-read everything and send what changed
+            if isinstance(v, dict):
+                items = v.items()
+            elif isinstance(v, (set, frozenset)):
+                items = ((_short(x, 120), "") for x in v)
+            else:
+                items = enumerate(v)
+            now = {}
+            for k, x in itertools.islice(items, cap):
+                kr = (
+                    k
+                    if isinstance(k, int) and not isinstance(v, dict)
+                    else (
+                        k
+                        if isinstance(k, str) and not isinstance(v, dict)
+                        else _short(k, 120)
+                    )
+                )
+                now[kr] = (
+                    x if x == "" and isinstance(v, (set, frozenset)) else _short(x, 200)
+                )
+            ex["cut"] = n > cap
+            old = {} if reset else ex["shadow"]
+            sets = [
+                [k, x] for k, x in now.items() if old.get(k, None) != x or k not in old
+            ]
+            dels = [k for k in old if k not in now]
+            if reset:
+                diff["reset"] = 1
+            if sets:
+                diff["set"] = sets
+            if dels and not reset:
+                diff["del"] = dels
+            ex["shadow"] = now
+        ex["obj"], ex["len"] = v, n
+        if ex["cut"]:
+            diff["cut"] = cap
+        if diff.keys() - {"cut"}:
+            self._nops += (
+                len(diff.get("set", ())) // 4
+            )  # big diffs count toward the size budget
+            self._op("wd", var, diff)
+
+    # ------------------------------------------------------------------ strings
+    TAPE_MAX = 200_000  # longer strings aren't shown
+
+    def _tape(self, name, text, spans=None, at=None, tone=None, kind="text"):
+        """Show / update a string, sending only what changed since the last frame."""
+        if len(text) > self.TAPE_MAX:
+            return
+        old = self._tapes.get(name)
+        sp = []
+        for m in spans or ():
+            t = m[2] if len(m) > 2 and m[2] else tone or "yellow"
+            sp.append([m[0], len(text) if m[1] is None else m[1], _tone(t)])
+        at = [at] if isinstance(at, int) else list(at or [])
+        if old is None or old["kind"] != kind:
+            self._op("x", name, {"s": text, "sp": sp, "at": at, "k": kind})
+        else:
+            if old["s"] != text:
+                p, q = _common(old["s"], text)
+                ins = text[p : len(text) - q]
+                if len(ins) > 2000 and len(ins) > len(text) // 2:
+                    self._op(
+                        "x", name, {"s": text, "sp": sp, "at": at, "k": kind}
+                    )  # mostly new: send it all
+                    self._tapes[name] = {"s": text, "sp": sp, "at": at, "kind": kind}
+                    return
+                self._op("xd", name, [p, len(old["s"]) - p - q, ins])
+            if old["sp"] != sp or old["at"] != at:
+                self._op("xs", name, sp, at)
+        self._tapes[name] = {"s": text, "sp": sp, "at": at, "kind": kind}
+
+    def _name_of(self, obj, frame, default, besides=None):
+        loc = frame.f_locals
+        return next(
+            (
+                k
+                for k, v in loc.items()
+                if v is obj and not k.startswith("_") and k != besides
+            ),
+            default,
+        )
+
+    def text(self, s, mark=None, at=None, tone="yellow", name=None):
+        """Show a string, with spans highlighted and carets.
+
+        viz.text(s)                        the string, by its variable name
+        viz.text(s, mark=(i, j))           s[i:j] highlighted (also a slice, a re.Match, or a list)
+        viz.text(s, mark=r"\\?")             every match of a regex (a str is a pattern)
+        viz.text(s, at=i)                  a caret before s[i]  (at=[i, j]: two pointers)
+        viz.text(s, mark=m, tone="red")    another colour"""
+        if self.on:
+            s = str(s)
+            if isinstance(mark, str) or hasattr(
+                mark, "finditer"
+            ):  # a regex: every match
+                mark = list(
+                    (mark if hasattr(mark, "finditer") else re.compile(mark)).finditer(
+                        s
+                    )
+                )
+            if isinstance(mark, range):
+                mark = list(mark)
+            self._tape(
+                name or self._name_of(s, sys._getframe(1), "text"),
+                s,
+                _spans(mark, len(s)),
+                at,
+                tone,
+            )
+        return self
+
+    def split(self, s, sep=None, maxsplit=-1):
+        """Drop-in for s.split(sep): same result; the pieces are shown on the string."""
+        out = s.split(sep, maxsplit)
+        if self.on:
+            spans, i = [], 0
+            if sep is None:
+                for n, m in enumerate(re.finditer(r"\S+", s)):
+                    if 0 <= maxsplit <= n:
+                        spans.append([m.start(), len(s.rstrip()), self.PALETTE[n % 2]])
+                        break
+                    spans.append([m.start(), m.end(), self.PALETTE[n % 2]])
+            else:
+                for n, piece in enumerate(out):
+                    spans.append([i, i + len(piece), self.PALETTE[n % 2]])
+                    i += len(piece) + len(sep)
+            self._tape(
+                self._name_of(s, sys._getframe(1), "split"),
+                s,
+                [x for x in spans if x[1] > x[0]],
+                None,
+            )
+        return out
+
+    def replace(self, s, old, new, count=-1):
+        """Drop-in for s.replace(old, new): same result; the string is shown changing,
+        what was put in lit up."""
+        out = s.replace(old, new, count)
+        if self.on:
+            name = self._name_of(s, sys._getframe(1), "replace")
+            spans, i, j, n = [], 0, 0, 0  # where each `new` lands in the result
+            while old and (count < 0 or n < count):
+                k = s.find(old, i)
+                if k < 0:
+                    break
+                j += k - i
+                spans.append([j, j + len(new), "yellow"])
+                j += len(new)
+                i = k + len(old)
+                n += 1
+            if name not in self._tapes or self._tapes[name]["s"] != s:
+                self._tape(
+                    name, s, [[a, a + len(old), "red"] for a in _find_all(s, old, n)]
+                )
+            self._tape(name, out, [x for x in spans if x[1] > x[0]] or None)
+        return out
+
+    def diff(self, a, b, names=None):
+        """Two strings one above the other, where they differ marked in red."""
+        if not self.on:
+            return self
+        fr = sys._getframe(1)
+        na = names[0] if names else self._name_of(a, fr, "a")
+        nb = names[1] if names else self._name_of(b, fr, "b", besides=na)
+        if nb == na:
+            nb += "\u2032"
+        if len(a) == len(b):
+            bad = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+            sp = [[i, i + 1, "red"] for i in bad[:5000]]
+            self._tape(na, a, sp)
+            self._tape(nb, b, sp)
+        else:
+            p, q = _common(a, b)
+            self._tape(
+                na, a, [[p, len(a) - q, "red"]] if len(a) - q > p else None, at=p
+            )
+            self._tape(
+                nb, b, [[p, len(b) - q, "red"]] if len(b) - q > p else None, at=p
+            )
+        return self
+
+    def _update_tapes(self, f_locals, item, track):
+        """Strings that get edited from frame to frame (s = s.replace(...), out += c...) are
+        shown on their own, every change lit up."""
+        grid = (
+            "grid" in self.meta
+        )  # (the loop's current line is already in the caption)
+        for name, v in f_locals.items():
+            if (
+                not isinstance(v, str)
+                or name.startswith("_")
+                or v is item
+                or (track and name not in track)
+            ):
+                continue
+            if name in self._tapes:
+                if self._tapes[name]["kind"] == "auto":
+                    self._tape(name, v, kind="auto")
+                continue
+            before = self._tape_seen.get(name)
+            self._tape_seen[name] = v
+            if (
+                before is None
+                or before == v
+                or max(len(v), len(before)) < 8
+                or len(v) > self.TAPE_MAX
+            ):
+                continue
+            if grid and "\n" in v:
+                continue
+            p, q = _common(before, v)
+            if (
+                p + q >= 0.4 * max(len(before), len(v))
+                and sum(t["kind"] == "auto" for t in self._tapes.values()) < 3
+            ):
+                self._tape(
+                    name, before, kind="auto"
+                )  # edited, not replaced: it's a tape from now on
+                self._tape(name, v, kind="auto")
 
     def _frames_have_bars(self):
         return any(op[0] == "b" for ops in self._frames for op in ops) or any(
@@ -1596,6 +1979,7 @@ class Viz:
     def save(self, path=None):
         if not self.on:
             return None
+        self._update_watch({}, force=True)  # the watched variables as they ended
         frames = self._prune_metrics(self._frames + ([self._ops] if self._ops else []))
         doc = dict(self.meta)
         if (
@@ -1618,7 +2002,9 @@ class Viz:
             doc["space"] = (
                 "graph"
                 if "graph" in doc
-                else "grid" if ("grid" in doc or self._cells) else "plane"
+                else "grid"
+                if ("grid" in doc or self._cells)
+                else "plane"
             )
         if self._dim == 3:
             doc["dim"] = 3

@@ -1,5 +1,6 @@
-from aocviz import viz
 import math
+
+from aocviz import viz
 
 with open("input.txt") as f:
     lines = f.read().splitlines()
@@ -39,7 +40,7 @@ circuit_number = 0
 viz.watch(circuits)
 print(all_distances)
 
-max_it = 1000
+max_it = 10
 it = 0
 while it < max_it:
 

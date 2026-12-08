@@ -2,7 +2,7 @@
   "name": "aoc-helper",
   "displayName": "AoC helper",
   "description": "Advent of Code cockpit: calendar, layout, puzzle and replay tabs, one-key run and submit.",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "pierre",
   "license": "MIT",
   "engines": {
@@ -47,6 +47,10 @@
         "title": "AoC: Show the replays"
       },
       {
+        "command": "aoc.replaysBrowser",
+        "title": "AoC: Open the replays in the browser"
+      },
+      {
         "command": "aoc.toggleRunOnSave",
         "title": "AoC: Toggle run-on-save (example)"
       }
@@ -83,6 +87,10 @@
       {
         "command": "aoc.openDay",
         "key": "ctrl+shift+alt+o"
+      },
+      {
+        "command": "aoc.replaysBrowser",
+        "key": "ctrl+shift+alt+b"
       }
     ],
     "viewsContainers": {

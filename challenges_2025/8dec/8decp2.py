@@ -1,5 +1,6 @@
-from aocviz import viz
 import math
+
+from aocviz import viz
 
 with open("input.txt") as f:
     lines = f.read().splitlines()
