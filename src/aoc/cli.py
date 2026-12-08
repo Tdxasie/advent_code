@@ -408,7 +408,8 @@ def cmd_submit(args):
 
     fanfare(v)
     fetch_puzzle(args.year, day, quiet=True, verdict=v)  # the open puzzle tab reloads into the verdict
-    vscode_request("verdict", **{k: v[k] for k in ("status", "year", "day", "part", "answer")})
+    first = v["status"] == "correct" and not known["wrong"]  # right on the first submit
+    vscode_request("verdict", first=first, **{k: v[k] for k in ("status", "year", "day", "part", "answer")})
     if v["status"] == "correct" and part == 1 and not part_file(day_dir(args.year, day), day, 2):
         print(f"   {DIM}part 2 is open:{RESET} aoc p2")
 

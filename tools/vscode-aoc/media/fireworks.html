@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#000; cursor:pointer; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  #fade { position:fixed; inset:0; background:#000; opacity:1; pointer-events:none; transition:opacity .5s; }
+  #fade.in { opacity:0; }
+</style></head>
+<body>
+<canvas id="c"></canvas>
+<div id="fade"></div>
+<script>
+// ★ First try. WebGL particles (tens of thousands, additive light): rockets, bursts, then the sparks
+// gather into your answer, hold it a moment, and rain down.
+const vs = acquireVsCodeApi();
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl', { antialias:false, alpha:false, preserveDrawingBuffer:true, premultipliedAlpha:false });
+let W = 0, H = 0, DPR = Math.min(2, devicePixelRatio || 1);
+function size() { W = innerWidth; H = innerHeight; cv.width = W * DPR; cv.height = H * DPR; gl.viewport(0, 0, cv.width, cv.height); }
+
+// ---------------------------------------------------------------- GL: one program for points, one for full-screen quads
+function prog(vsrc, fsrc) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vsrc], [gl.FRAGMENT_SHADER, fsrc]]) {
+    const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); gl.attachShader(p, sh);
+  }
+  gl.linkProgram(p); return p;
+}
+const PTS = prog(`
+  attribute vec2 a_pos; attribute float a_size; attribute vec4 a_col;
+  uniform vec2 u_res; uniform vec2 u_shake; varying vec4 v_col;
+  void main() {
+    vec2 p = (a_pos + u_shake) / u_res * 2.0 - 1.0;
+    gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
+    gl_PointSize = a_size; v_col = a_col;
+  }`, `
+  precision mediump float; varying vec4 v_col;
+  void main() {
+    vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0;
+    float a = exp(-r * 3.2) + 0.6 * exp(-r * 22.0);   // soft halo + hot core
+    gl_FragColor = vec4(v_col.rgb * a * v_col.a, 1.0);
+  }`);
+const QUAD = prog(`attribute vec2 a_pos; void main(){ gl_Position = vec4(a_pos, 0.0, 1.0); }`,
+  `precision mediump float; uniform vec4 u_col; void main(){ gl_FragColor = u_col; }`);
+const quadBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+// ---------------------------------------------------------------- particles (struct of arrays)
+const MAX = 60000;
+const px = new Float32Array(MAX), py = new Float32Array(MAX), vx = new Float32Array(MAX), vy = new Float32Array(MAX);
+const life = new Float32Array(MAX), decay = new Float32Array(MAX), sz = new Float32Array(MAX);
+const cr = new Float32Array(MAX), cg = new Float32Array(MAX), cb = new Float32Array(MAX);
+const grav = new Float32Array(MAX), drag = new Float32Array(MAX), flick = new Float32Array(MAX);
+const tx = new Float32Array(MAX), ty = new Float32Array(MAX), mode = new Uint8Array(MAX), kind = new Uint8Array(MAX);
+let N = 0;
+const gpu = new Float32Array(MAX * 7);  // x, y, size, r, g, b, a
+const buf = gl.createBuffer();
+
+function add(x, y, ux, uy, col, o = {}) {
+  if (N >= MAX) return -1;
+  const i = N++;
+  px[i] = x; py[i] = y; vx[i] = ux; vy[i] = uy; life[i] = 1;
+  decay[i] = o.decay ?? (0.006 + Math.random() * 0.01); sz[i] = o.size ?? (2.2 + Math.random() * 2);
+  cr[i] = col[0]; cg[i] = col[1]; cb[i] = col[2];
+  grav[i] = o.grav ?? 0.045; drag[i] = o.drag ?? 0.985; flick[i] = o.flick ?? 0; mode[i] = 0; kind[i] = o.kind ?? 0;
+  return i;
+}
+function kill(i) {  // swap with the last one
+  const j = --N;
+  px[i] = px[j]; py[i] = py[j]; vx[i] = vx[j]; vy[i] = vy[j]; life[i] = life[j]; decay[i] = decay[j]; sz[i] = sz[j];
+  cr[i] = cr[j]; cg[i] = cg[j]; cb[i] = cb[j]; grav[i] = grav[j]; drag[i] = drag[j]; flick[i] = flick[j];
+  tx[i] = tx[j]; ty[i] = ty[j]; mode[i] = mode[j]; kind[i] = kind[j];
+}
+
+// ---------------------------------------------------------------- palette: saturated, a bit over 1 so additive light blooms
+const PAL = {
+  gold:[1.6, 1.15, .45], white:[1.6, 1.55, 1.4], rose:[1.6, .45, .7], cyan:[.4, 1.3, 1.6], violet:[1.05, .55, 1.7],
+  lime:[.8, 1.6, .5], orange:[1.7, .8, .3], blue:[.45, .7, 1.8],
+};
+const NAMES = Object.keys(PAL);
+const pick = () => PAL[NAMES[Math.floor(Math.random() * NAMES.length)]];
+const mix = (a, b, t) => a.map((v, k) => v * (1 - t) + b[k] * t);
+
+// ---------------------------------------------------------------- shells
+const rockets = [];
+let shake = 0, flash = 0;
+function rocket(x, shell, delay = 0) {
+  setTimeout(() => {
+    const targetY = H * (0.16 + Math.random() * 0.28);
+    const vyy = -Math.sqrt(2 * 0.12 * (H + 20 - targetY));
+    rockets.push({ x, y:H + 20, vx:(W / 2 - x) * 0.002 + (Math.random() - .5) * .8, vy:vyy, shell });
+    thump(shell.big ? 1 : .7); if (Math.random() < .3) whistle(Math.abs(vyy) / .12 / 60);
+  }, delay);
+}
+function shellBurst(x, y, shell) {
+  const s = Math.min(W, H) / 900 + 0.45;
+  const c1 = shell.col || pick(), c2 = shell.col2 || pick();
+  const n = shell.n || 420;
+  flash = Math.min(.5, flash + (shell.big ? .35 : .12)); shake = Math.min(22, shake + (shell.big ? 14 : 5));
+  for (let k = 0; k < 10; k++) add(x, y, (Math.random() - .5) * 3 * s, (Math.random() - .5) * 3 * s, PAL.white, { size:6 + Math.random() * 8, decay:.14, grav:0, drag:.9 });
+  for (let k = 0; k < n; k++) {
+    let a = Math.random() * Math.PI * 2, sp = (shell.speed || 6.5) * s * Math.cbrt(Math.random());
+    if (shell.type === 'ring') { sp = (shell.speed || 6.5) * s * (0.95 + Math.random() * .05); }
+    if (shell.type === 'star') {
+      const t = k / n * Math.PI * 2, kk = Math.abs(((t / (Math.PI * 2 / 5)) % 1) - .5) * 2;
+      a = t - Math.PI / 2 + (Math.random() - .5) * .02; sp = (shell.speed || 6.5) * s * (0.35 + 0.65 * kk) * [1, .72, .45][k % 3] * (.94 + Math.random() * .06);
+    }
+    if (shell.type === 'heart') {
+      const t = k / n * Math.PI * 2, hx = 16 * Math.pow(Math.sin(t), 3), hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+      a = Math.atan2(hy, hx); sp = Math.hypot(hx, hy) / 17 * (shell.speed || 6.5) * s;
+    }
+    const col = mix(c1, c2, Math.random() < .5 ? 0 : Math.random());
+    const o = shell.type === 'willow' ? { decay:.0035 + Math.random() * .003, grav:.03, drag:.975, size:2.4, kind:1 }
+            : shell.type === 'crackle' ? { decay:.012 + Math.random() * .01, kind:2, flick:1 }
+            : { flick:shell.glitter ? 1 : 0, kind:shell.trails ? 1 : 0 };
+    add(x, y, Math.cos(a) * sp, Math.sin(a) * sp, col, o);
+  }
+  boom(shell.big ? 1 : .55);
+  if (shell.type === 'crackle' || shell.glitter) crackle(shell.type === 'crackle' ? 50 : 22, 1.3);
+}
+
+// ---------------------------------------------------------------- the answer, written in sparks
+let glyphTargets = [];
+function textPoints(lines) {
+  const c = document.createElement('canvas'), w = Math.floor(W), h = Math.floor(H); c.width = w; c.height = h;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  for (const l of lines) { x.font = l.font; x.fillText(l.text, w / 2, l.y); }
+  const d = x.getImageData(0, 0, w, h).data, out = [], step = Math.max(2, Math.round(Math.min(w, h) / 300));
+  for (let yy = 0; yy < h; yy += step) for (let xx = 0; xx < w; xx += step) if (d[(yy * w + xx) * 4 + 3] > 128) out.push([xx + (Math.random() - .5), yy + (Math.random() - .5)]);
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+}
+function gather() {
+  const pts = glyphTargets; let k = 0;
+  for (let i = 0; i < N && k < pts.length; i++) {
+    if (kind[i] === 3 || life[i] < .25) continue;
+    mode[i] = 1; tx[i] = pts[k][0]; ty[i] = pts[k][1]; life[i] = 1; decay[i] = 0; k++;
+  }
+  while (k < pts.length && N < MAX) {
+    const a = Math.random() * Math.PI * 2, r = Math.max(W, H) * .7;
+    const i = add(W / 2 + Math.cos(a) * r, H / 2 + Math.sin(a) * r, 0, 0, mix(PAL.gold, PAL.white, Math.random() * .4), { decay:0, size:2.6 });
+    mode[i] = 1; tx[i] = pts[k][0]; ty[i] = pts[k][1]; k++;
+  }
+  for (let i = 0; i < N; i++) if (mode[i] === 1) {
+    const t = Math.random() * .35; cr[i] = PAL.gold[0] * (1 - t) + 1.7 * t; cg[i] = PAL.gold[1] * (1 - t) + 1.6 * t; cb[i] = PAL.gold[2] * (1 - t) + 1.4 * t;
+  }
+}
+function release() {
+  for (let i = 0; i < N; i++) if (mode[i] === 1) {
+    mode[i] = 0; vx[i] = (Math.random() - .5) * 1.2; vy[i] = -Math.random() * 1.5; grav[i] = .03; drag[i] = .985; decay[i] = .004 + Math.random() * .006; flick[i] = 1; sz[i] = 2.2;
+  }
+}
+
+// ---------------------------------------------------------------- sound: launch thumps, booms, crackle
+let ac = null; try { ac = new AudioContext(); } catch (e) {}
+const live = () => { if (!ac) return false; if (ac.state !== 'running') { try { ac.resume(); } catch (e) {} } return ac.state === 'running'; };
+let master = null;
+function out() { if (!master) { master = ac.createDynamicsCompressor(); master.threshold.value = -14; master.ratio.value = 6; master.connect(ac.destination); } return master; }
+function noiseBuf(len, curve) {
+  const b = ac.createBuffer(1, Math.ceil(ac.sampleRate * len), ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, curve);
+  return b;
+}
+function thump(v = 1) {  // the mortar: a deep knock
+  if (!live()) return; const t = ac.currentTime;
+  const o = ac.createOscillator(), g1 = ac.createGain(); o.type = 'sine';
+  o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(38, t + .22);
+  g1.gain.setValueAtTime(.55 * v, t); g1.gain.exponentialRampToValueAtTime(.001, t + .3); o.connect(g1).connect(out()); o.start(t); o.stop(t + .32);
+  const n = ac.createBufferSource(); n.buffer = noiseBuf(.12, 3); const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700;
+  const g2 = ac.createGain(); g2.gain.value = .25 * v; n.connect(f).connect(g2).connect(out()); n.start(t);
+}
+function whistle(dur) {
+  if (!live()) return; const t = ac.currentTime, o = ac.createOscillator(), g1 = ac.createGain(); o.type = 'sine';
+  o.frequency.setValueAtTime(1500 + Math.random() * 500, t); o.frequency.exponentialRampToValueAtTime(600, t + dur);
+  g1.gain.setValueAtTime(.0001, t); g1.gain.exponentialRampToValueAtTime(.035, t + .1); g1.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  o.connect(g1).connect(out()); o.start(t); o.stop(t + dur + .05);
+}
+function boom(v) {  // the burst: a wide, rolling bang
+  if (!live()) return; const t = ac.currentTime, len = 1.6;
+  const s1 = ac.createBufferSource(); s1.buffer = noiseBuf(len, 4);
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(1400, t); f.frequency.exponentialRampToValueAtTime(70, t + len);
+  const g1 = ac.createGain(); g1.gain.setValueAtTime(.7 * v, t); g1.gain.exponentialRampToValueAtTime(.001, t + len);
+  s1.connect(f).connect(g1).connect(out()); s1.start(t);
+  const o = ac.createOscillator(), g2 = ac.createGain(); o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(30, t + .5);
+  g2.gain.setValueAtTime(.5 * v, t); g2.gain.exponentialRampToValueAtTime(.001, t + .6); o.connect(g2).connect(out()); o.start(t); o.stop(t + .62);
+}
+function crackle(n = 40, spread = 1.1) {  // dozens of tiny pops, scattered over a second
+  if (!live()) return; const t = ac.currentTime;
+  for (let k = 0; k < n; k++) {
+    const at = t + .25 + Math.random() * spread, s1 = ac.createBufferSource(); s1.buffer = noiseBuf(.012 + Math.random() * .02, 1);
+    const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2500 + Math.random() * 4000; f.Q.value = 1.5;
+    const g1 = ac.createGain(); g1.gain.value = .12 + Math.random() * .2; s1.connect(f).connect(g1).connect(out()); s1.start(at);
+  }
+}
+
+// ---------------------------------------------------------------- the show
+let T0 = 0, ended = false, cfg = null;
+function show(msg) {
+  cfg = msg; size(); T0 = performance.now(); live();
+  document.getElementById('fade').classList.add('in');
+  const mega = msg.mega;
+  const big = Math.min(W * .15, H * .24);
+  glyphTargets = textPoints([
+    { text:'VICTORY', font:`800 ${Math.round(big)}px "Segoe UI", Inter, system-ui, sans-serif`, y:H * .42 },
+    { text:`★  FIRST TRY  ·  DAY ${msg.day}${msg.part === 2 ? ' · PART TWO' : ''}  ★`, font:`600 ${Math.round(Math.max(15, big * .17))}px "Segoe UI", Inter, system-ui, sans-serif`, y:H * .42 + big * .72 },
+  ]);
+  const kinds = [
+    { type:'peony', trails:true }, { type:'ring' }, { type:'crackle' }, { type:'star', col:PAL.gold, col2:PAL.white },
+    { type:'willow', col:PAL.gold, col2:PAL.orange }, { type:'peony', glitter:true }, { type:'heart', col:PAL.rose, col2:PAL.violet },
+    { type:'ring', col:PAL.cyan, col2:PAL.blue }, { type:'peony', trails:true, n:600 }, { type:'crackle', col:PAL.white, col2:PAL.gold },
+  ];
+  const at = (ms, fn) => setTimeout(fn, ms);
+  // act 1 (0 - 6 s): a volley that builds, doubles at the end
+  for (let k = 0; k < 18; k++) rocket(W * (.1 + Math.random() * .8), kinds[k % kinds.length], 200 + k * 290 + Math.random() * 120);
+  for (let k = 0; k < 6; k++) rocket(W * (.15 + k * .14), kinds[(k * 3) % kinds.length], 4700 + k * 110);
+  // act 2 (6.2 s): three big gold shells, their sparks write VICTORY
+  [0, 1, 2].forEach(k => rocket(W * (.25 + k * .25), { type:k === 1 ? 'star' : 'peony', big:true, n:900, speed:8, col:PAL.gold, col2:PAL.white, trails:true }, 5900 + k * 160));
+  at(7000, () => { gather(); flash = .7; shake = 12; boom(1.2); crackle(70, 1.8); });
+  // ...held, framed by fireworks on the sides
+  for (let k = 0; k < 10; k++) rocket(k % 2 ? W * (.82 + Math.random() * .12) : W * (.06 + Math.random() * .12), kinds[k % kinds.length], 7600 + k * 380);
+  // act 3 (11.5 s): it falls as golden rain, the finale goes off over it
+  at(11500, () => release());
+  const fin = mega ? 26 : 16;
+  for (let k = 0; k < fin; k++) rocket(W * (.08 + Math.random() * .84), { ...kinds[k % kinds.length], big:k % 4 === 0, glitter:k % 2 === 0 }, 11700 + k * (mega ? 150 : 170));
+  at(11700 + fin * (mega ? 150 : 170) + 300, () => { for (let k = 0; k < 7; k++) rocket(W * (k + .5) / 7, { type:'crackle', big:true, n:700, col:PAL.gold, col2:PAL.white }, k * 60); });
+  if (mega) for (let k = 0; k < 12; k++) rocket(W * Math.random(), { type:'heart', big:true, col:pick(), col2:PAL.white }, 17500 + k * 90);
+  requestAnimationFrame(frame);
+}
+function end() {
+  if (ended) return; ended = true;
+  document.getElementById('fade').classList.remove('in');
+  setTimeout(() => vs.postMessage({ type:'done' }), 520);
+}
+
+// ---------------------------------------------------------------- frame
+let last = 0;
+const U = {};
+function frame(now) {
+  const dt = Math.min(2.2, last ? (now - last) / 16.67 : 1); last = now;
+  const el = now - T0;
+  for (let r = rockets.length - 1; r >= 0; r--) {
+    const k = rockets[r]; k.x += k.vx * dt; k.y += k.vy * dt; k.vy += .12 * dt;
+    add(k.x, k.y, 0, 0, PAL.white, { size:7, decay:.2, grav:0 });
+    for (let s = 0; s < 3; s++) add(k.x + (Math.random() - .5) * 2, k.y + 4, (Math.random() - .5) * .8, Math.random() * 1.5, PAL.orange, { size:2, decay:.035 + Math.random() * .03, grav:.02 });
+    if (k.vy > -.6) { rockets.splice(r, 1); shellBurst(k.x, k.y, k.shell); }
+  }
+  let n = 0;
+  for (let i = 0; i < N; i++) {
+    if (mode[i] === 1) {
+      vx[i] += (tx[i] - px[i]) * .045 * dt; vy[i] += (ty[i] - py[i]) * .045 * dt; vx[i] *= Math.pow(.84, dt); vy[i] *= Math.pow(.84, dt);
+    } else {
+      vy[i] += grav[i] * dt; const d = Math.pow(drag[i], dt); vx[i] *= d; vy[i] *= d;
+      life[i] -= decay[i] * dt;
+      if (kind[i] === 1 && Math.random() < .25 * dt && N < MAX - 100)
+        add(px[i], py[i], 0, 0, [cr[i] * .7, cg[i] * .7, cb[i] * .7], { size:1.6, decay:.05, grav:.01, kind:3 });
+      if (kind[i] === 2 && life[i] < .35 && Math.random() < .5) {
+        for (let s = 0; s < 5; s++) add(px[i], py[i], (Math.random() - .5) * 3, (Math.random() - .5) * 3, PAL.white, { size:1.8, decay:.09, grav:.02, kind:3 });
+        life[i] = 0;
+      }
+      if (life[i] <= 0 || py[i] > H + 40) { kill(i); i--; continue; }
+    }
+    px[i] += vx[i] * dt; py[i] += vy[i] * dt;
+    let a = mode[i] === 1 ? .55 + .2 * Math.sin(now / 90 + i) : Math.min(1, life[i] * 1.4);
+    if (flick[i] && Math.random() < .35) a *= .15;
+    const o = n * 7;
+    gpu[o] = px[i]; gpu[o + 1] = py[i]; gpu[o + 2] = sz[i] * DPR * (mode[i] === 1 ? 1.5 : (.55 + .45 * life[i]) * 2.4);  // the text: finer sparks, so it stays readable
+    gpu[o + 3] = cr[i]; gpu[o + 4] = cg[i]; gpu[o + 5] = cb[i]; gpu[o + 6] = a; n++;
+  }
+  // fade the last frame (light trails), then add light
+  gl.useProgram(QUAD); gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+  const ql = U.ql ??= gl.getAttribLocation(QUAD, 'a_pos'), qc = U.qc ??= gl.getUniformLocation(QUAD, 'u_col');
+  gl.enableVertexAttribArray(ql); gl.vertexAttribPointer(ql, 2, gl.FLOAT, false, 0, 0);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.uniform4f(qc, 0, 0, 0, el < 200 ? 1 : .26);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  // ...and pull the last faint values down to black (8-bit fading alone leaves grey ghosts)
+  gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.uniform4f(qc, 3 / 255, 3 / 255, 3 / 255, 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.blendEquation(gl.FUNC_ADD);
+  if (flash > .01) {
+    gl.blendFunc(gl.ONE, gl.ONE); gl.uniform4f(qc, flash * .5, flash * .42, flash * .3, 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); flash *= Math.pow(.86, dt);
+  }
+  gl.disableVertexAttribArray(ql);
+  gl.useProgram(PTS); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, gpu.subarray(0, n * 7), gl.DYNAMIC_DRAW);
+  const A = U.A ??= [['a_pos', 2, 0], ['a_size', 1, 8], ['a_col', 4, 12]].map(([nm, c, off]) => [gl.getAttribLocation(PTS, nm), c, off]);
+  for (const [l, c, off] of A) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, c, gl.FLOAT, false, 28, off); }
+  gl.uniform2f(U.res ??= gl.getUniformLocation(PTS, 'u_res'), W, H);
+  shake *= Math.pow(.88, dt);
+  gl.uniform2f(U.sh ??= gl.getUniformLocation(PTS, 'u_shake'), (Math.random() - .5) * shake, (Math.random() - .5) * shake);
+  gl.blendFunc(gl.ONE, gl.ONE);
+  gl.drawArrays(gl.POINTS, 0, n);
+  for (const [l] of A) gl.disableVertexAttribArray(l);
+  if (!ended && el > (cfg.mega ? 22000 : 17500)) end();
+  requestAnimationFrame(frame);
+}
+addEventListener('resize', size);
+addEventListener('click', end);
+addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === ' ') end(); });
+addEventListener('message', e => { if (e.data && e.data.type === 'go') show(e.data); });
+vs.postMessage({ type:'ready' });
+</script>
+</body></html>

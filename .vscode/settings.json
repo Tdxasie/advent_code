@@ -1,6 +1,7 @@
 {
 	"aoc.runOnSave": true,
 	"aoc.memeChance": 0.15,
+	"aoc.game.idleMinutes": 3,
 	"ruff.lint.enable": false,
 	"ruff.organizeImports": false,
 	"ruff.fixAll": false,

@@ -2,7 +2,7 @@
   "name": "aoc-helper",
   "displayName": "AoC helper",
   "description": "Advent of Code cockpit: calendar, layout, puzzle and replay tabs, one-key run and submit.",
-  "version": "0.9.1",
+  "version": "0.13.2",
   "publisher": "pierre",
   "license": "MIT",
   "engines": {
@@ -57,6 +57,14 @@
       {
         "command": "aoc.meme",
         "title": "AoC: ✦"
+      },
+      {
+        "command": "aoc.play",
+        "title": "AoC: ✦✦"
+      },
+      {
+        "command": "aoc.fireworks",
+        "title": "AoC: ✦✦✦"
       }
     ],
     "keybindings": [
@@ -99,6 +107,14 @@
       {
         "command": "aoc.meme",
         "key": "ctrl+shift+alt+m"
+      },
+      {
+        "command": "aoc.play",
+        "key": "ctrl+shift+alt+g"
+      },
+      {
+        "command": "aoc.fireworks",
+        "key": "ctrl+shift+alt+f"
       }
     ],
     "viewsContainers": {
@@ -138,6 +154,60 @@
           "minimum": 0,
           "maximum": 1,
           "description": "✦"
+        },
+        "aoc.game.difficulty": {
+          "type": "string",
+          "enum": [
+            "chill",
+            "normal",
+            "hard",
+            "nightmare"
+          ],
+          "default": "normal",
+          "description": "✦✦ difficulty preset"
+        },
+        "aoc.game.tuning": {
+          "type": "object",
+          "default": {},
+          "description": "✦✦ fine tuning, multipliers on top of the preset: enemyHp, enemySpeed, enemyDamage, spawnRate, ramp, playerHp, playerSpeed, codeSlow, chests, bossEvery (seconds)",
+          "properties": {
+            "enemyHp": {
+              "type": "number"
+            },
+            "enemySpeed": {
+              "type": "number"
+            },
+            "enemyDamage": {
+              "type": "number"
+            },
+            "spawnRate": {
+              "type": "number"
+            },
+            "ramp": {
+              "type": "number"
+            },
+            "playerHp": {
+              "type": "number"
+            },
+            "playerSpeed": {
+              "type": "number"
+            },
+            "codeSlow": {
+              "type": "number"
+            },
+            "chests": {
+              "type": "number"
+            },
+            "bossEvery": {
+              "type": "number"
+            }
+          }
+        },
+        "aoc.game.idleMinutes": {
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "description": "✦✦ minutes without typing before the 🚀 shows up in the status bar (0 = never)"
         }
       }
     },
@@ -145,6 +215,14 @@
       "commandPalette": [
         {
           "command": "aoc.meme",
+          "when": "false"
+        },
+        {
+          "command": "aoc.play",
+          "when": "false"
+        },
+        {
+          "command": "aoc.fireworks",
           "when": "false"
         }
       ]

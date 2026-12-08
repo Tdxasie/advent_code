@@ -228,7 +228,11 @@ async function handleRequest() {
   else if (req.action === 'replays') { replaysYear = req.year || replaysYear; showPanel('replays', false); render('replays'); }
   else if (req.action === 'verdict') onVerdict(req);
 }
-function onVerdict(v) {
+async function onVerdict(v) {
+  if (v.status === 'correct' && v.first) {  // first try: fireworks first, the verdict after
+    verdictUntil = Date.now() + 30000;
+    try { await fireworks(v); } catch { /* the show must not break the verdict */ }
+  }
   verdictUntil = Date.now() + 9000;
   puzzleDay = null;  // the overlay lives in .aoc/puzzle.html, not in the cached copy
   showPanel('puzzle', false);
@@ -398,10 +402,148 @@ function memeOnRun() {
   if (surprise) surprise.onDidDispose(() => { surprise = null; });
 }
 
+// ------------------------------------------------------------------ ★ first try
+// a right answer on the first submit: the editor area is taken over, your code (as it was on
+// screen) is blown apart by fireworks, then flies back into place. 1 in 20: the legendary version.
+function codeOnScreen(max = 90) {
+  const ed = vscode.window.activeTextEditor || vscode.window.visibleTextEditors.find(e => e.document.fileName.endsWith('.py'));
+  if (!ed) return { lines: [], first: 0, editor: null };
+  const r = ed.visibleRanges[0], first = r ? r.start.line : 0, doc = ed.document, lines = [];
+  for (let i = first; i < Math.min(doc.lineCount, first + max); i++) lines.push(doc.lineAt(i).text.replace(/\t/g, '    '));
+  return { lines, first, editor: ed };
+}
+function editorFont() {
+  const e = vscode.workspace.getConfiguration('editor');
+  return { fontFamily: e.get('fontFamily'), fontSize: e.get('fontSize'), lineHeight: e.get('lineHeight') };
+}
+async function takeover(id, title, htmlFile, column, onMsg, maximize = true) {
+  const p = vscode.window.createWebviewPanel(id, title, { viewColumn: column || vscode.ViewColumn.One, preserveFocus: false },
+    { enableScripts: true, retainContextWhenHidden: true });
+  p.iconPath = vscode.Uri.file(path.join(context.extensionPath, 'media', 'star.svg'));
+  p.webview.html = fs.readFileSync(path.join(context.extensionPath, 'media', htmlFile), 'utf8');
+  let maxed = false;
+  if (maximize) { try { await vscode.commands.executeCommand('workbench.action.toggleMaximizeEditorGroup'); maxed = true; } catch { /* older VS Code */ } }
+  p.webview.onDidReceiveMessage(m => onMsg(m, p));
+  return new Promise(done => p.onDidDispose(async () => {
+    if (maxed) { try { await vscode.commands.executeCommand('workbench.action.toggleMaximizeEditorGroup'); } catch { /* */ } }
+    if (maxed) { try { await layout(); } catch { /* */ } }
+    done();
+  }));
+}
+async function fireworks(v) {
+  const { editor } = codeOnScreen();
+  const mega = Math.random() < 0.05;
+  await takeover('aoc.fireworks', '\u2605', 'fireworks.html', editor ? editor.viewColumn : vscode.ViewColumn.One, (m, p) => {
+    if (m.type === 'ready') p.webview.postMessage({ type: 'go', answer: v.answer, day: +v.day, part: +v.part, mega });
+    else if (m.type === 'done') p.dispose();
+  });
+}
+
+// ------------------------------------------------------------------ your code is the level
+// The game draws your code exactly as the editor does: the active colour theme's own token colours,
+// your font, size, line height, the same lines on screen. Then you shoot it.
+function readJsonc(file) {
+  const txt = fs.readFileSync(file, 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:"'\\])\/\/.*$/gm, '$1').replace(/,(\s*[}\]])/g, '$1');
+  return JSON.parse(txt);
+}
+function loadTheme(file, seen = new Set()) {  // follows "include", later files override earlier ones
+  if (seen.has(file)) return { colors: {}, tokenColors: [] };
+  seen.add(file);
+  let t; try { t = readJsonc(file); } catch { return { colors: {}, tokenColors: [] }; }
+  const base = t.include ? loadTheme(path.join(path.dirname(file), t.include), seen) : { colors: {}, tokenColors: [] };
+  let tc = t.tokenColors || [];
+  if (typeof tc === 'string') { try { tc = loadTheme(path.join(path.dirname(file), tc), seen).tokenColors; } catch { tc = []; } }
+  return { colors: { ...base.colors, ...(t.colors || {}) }, tokenColors: [...base.tokenColors, ...tc], type: t.type || base.type };
+}
+function themeInfo() {
+  const name = vscode.workspace.getConfiguration('workbench').get('colorTheme');
+  for (const ext of vscode.extensions.all) {
+    for (const t of ((ext.packageJSON.contributes || {}).themes || [])) {
+      if (t.id === name || t.label === name) return loadTheme(path.join(ext.extensionPath, t.path));
+    }
+  }
+  return { colors: {}, tokenColors: [] };
+}
+function scopeColor(theme, scope, fallback) {  // the most specific rule whose scope is a prefix of ours
+  let best = null, bestLen = -1;
+  for (const r of theme.tokenColors) {
+    if (!r.settings || !r.settings.foreground) continue;
+    const scopes = Array.isArray(r.scope) ? r.scope : String(r.scope || '').split(',');
+    for (let sc of scopes) {
+      sc = sc.trim(); if (!sc || sc.includes(' ')) continue;  // no descendant selectors
+      if ((scope === sc || scope.startsWith(sc + '.')) && sc.length >= bestLen) { best = r.settings.foreground; bestLen = sc.length; }
+    }
+  }
+  return best || fallback;
+}
+function gameTheme() {
+  const th = themeInfo(), c = th.colors, fg = c['editor.foreground'] || '#d4d4d4';
+  const tok = {
+    comment: scopeColor(th, 'comment.line.number-sign.python', '#6a9955'),
+    string: scopeColor(th, 'string.quoted.double.python', '#ce9178'),
+    number: scopeColor(th, 'constant.numeric.dec.python', '#b5cea8'),
+    control: scopeColor(th, 'keyword.control.flow.python', '#c586c0'),
+    import: scopeColor(th, 'keyword.control.import.python', '#c586c0'),
+    storage: scopeColor(th, 'storage.type.function.python', '#569cd6'),
+    logical: scopeColor(th, 'keyword.operator.logical.python', '#569cd6'),
+    constant: scopeColor(th, 'constant.language.python', '#569cd6'),
+    funcName: scopeColor(th, 'entity.name.function.python', '#dcdcaa'),
+    builtin: scopeColor(th, 'support.function.builtin.python', '#dcdcaa'),
+    klass: scopeColor(th, 'entity.name.type.class.python', '#4ec9b0'),
+    variable: scopeColor(th, 'variable.other.python', scopeColor(th, 'variable', '#9cdcfe')),
+    param: scopeColor(th, 'variable.parameter.function.language.python', '#9cdcfe'),
+    operator: scopeColor(th, 'keyword.operator.python', fg),
+  };
+  return { bg: c['editor.background'] || '#1e1e1e', fg, lineNo: c['editorLineNumber.foreground'] || '#858585',
+    lineNoActive: c['editorLineNumber.activeForeground'] || '#c6c6c6', dark: th.type !== 'light', tok };
+}
+function editorLook() {
+  const e = vscode.workspace.getConfiguration('editor');
+  const fontSize = e.get('fontSize') || 14, lh = e.get('lineHeight') || 0;
+  return {
+    fontFamily: e.get('fontFamily'), fontSize, fontWeight: e.get('fontWeight') || 'normal', letterSpacing: e.get('letterSpacing') || 0,
+    // VS Code: 0 = automatic (about 1.35 x the size, rounded), < 8 = a multiple of the size
+    lineHeight: lh === 0 ? Math.round(fontSize * 1.35) : lh < 8 ? Math.round(fontSize * lh) : lh,
+    lineNumbers: e.get('lineNumbers') !== 'off', glyphMargin: e.get('glyphMargin') !== false, folding: e.get('folding') !== false,
+    minChars: e.get('lineNumbersMinChars') || 5, decorations: 10,
+    breadcrumbs: vscode.workspace.getConfiguration('breadcrumbs').get('enabled') !== false,
+  };
+}
+let lastActivity = Date.now(), gameBar = null;
+async function playCode() {
+  if (gameBar) gameBar.hide();
+  const { editor } = codeOnScreen();
+  if (!editor) return vscode.window.showInformationMessage('\u2726 Open a file first: it becomes the level.');
+  const doc = editor.document, lines = [];
+  for (let i = 0; i < doc.lineCount; i++) lines.push(doc.lineAt(i).text);
+  const file = path.basename(doc.fileName), key = 'aoc.score.' + doc.fileName;
+  const first = editor.visibleRanges[0] ? editor.visibleRanges[0].start.line : 0, cursor = editor.selection.active.line;
+  let theme; try { theme = gameTheme(); } catch { theme = null; }
+  // a tab in the same group, no maximize: it opens right where your code was, at the same place
+  await takeover('aoc.game', file, 'game.html', editor.viewColumn, (m, p) => {
+    if (m.type === 'ready') p.webview.postMessage({ type: 'level', lines, file, first, cursor, look: editorLook(), theme,
+      tune: { difficulty: cfg().get('game.difficulty', 'normal'), ...(cfg().get('game.tuning') || {}) },
+      best: context.workspaceState.get(key) || null });
+    else if (m.type === 'best') context.workspaceState.update(key, m.score);
+    else if (m.type === 'close') p.dispose();
+  }, false);
+  lastActivity = Date.now();
+}
+// after a few quiet minutes (aoc.game.idleMinutes), a little invitation shows up in the status bar
+function idleInvite() {
+  if (!gameBar) { gameBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, -1000);
+    gameBar.text = '$(rocket)'; gameBar.tooltip = 'your code is a level'; gameBar.command = 'aoc.play'; context.subscriptions.push(gameBar); }
+  const mins = cfg().get('game.idleMinutes', 10);  // 0 = never
+  if (mins > 0 && Date.now() - lastActivity > mins * 60 * 1000) gameBar.show(); else gameBar.hide();
+}
+
 // ------------------------------------------------------------------ commands
 function registerCommands() {
   const cmd = (id, fn) => context.subscriptions.push(vscode.commands.registerCommand(id, fn));
   cmd('aoc.meme', () => showMeme());
+  cmd('aoc.play', playCode);
+  cmd('aoc.fireworks', () => fireworks({ day: 1, part: 1, answer: '1844' }));
   const need = () => { const t = target(); if (!t) vscode.window.showInformationMessage('No day yet: AoC: New day'); return t; };
   cmd('aoc.run', () => { const t = need(); if (t) aoc(`-y ${t.year} run ${t.day} ${t.part}`); });
   cmd('aoc.runExample', () => { const t = need(); if (t) aoc(`-y ${t.year} run ${t.day} ${t.part} -e`); });
@@ -464,6 +606,10 @@ function registerWatchers() {
     if (t && (t.name.endsWith('.py') || t.name === 'ex.txt')) aoc(`-y ${t.year} run ${t.day} ${t.part} -e`);
   }));
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => refresh()));
+  // activity: typing, saving, switching files (for the idle invitation)
+  const busy = () => { lastActivity = Date.now(); if (gameBar) gameBar.hide(); };
+  context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(busy), vscode.workspace.onDidSaveTextDocument(busy),
+    vscode.window.onDidChangeActiveTextEditor(busy));
 }
 
 // ------------------------------------------------------------------ entry points
@@ -476,7 +622,7 @@ function activate(ctx) {
   // heartbeat: tells `aoc` an extension is listening (it won't wait for nothing otherwise)
   const beat = () => { try { fs.writeFileSync(aocPath('extension.json'), JSON.stringify({ pid: process.pid, at: Date.now() })); } catch { /* read-only? */ } };
   beat();
-  const timers = [setInterval(beat, 20000), setInterval(updateClock, 1000)];
+  const timers = [setInterval(beat, 20000), setInterval(updateClock, 1000), setInterval(() => idleInvite(), 15000)];
   ctx.subscriptions.push({ dispose: () => timers.forEach(clearInterval) });
 
   makeBar();
