@@ -2,7 +2,7 @@
   "name": "aoc-helper",
   "displayName": "AoC helper",
   "description": "Advent of Code cockpit: calendar, layout, puzzle and replay tabs, one-key run and submit.",
-  "version": "0.8.0",
+  "version": "0.9.1",
   "publisher": "pierre",
   "license": "MIT",
   "engines": {
@@ -53,6 +53,10 @@
       {
         "command": "aoc.toggleRunOnSave",
         "title": "AoC: Toggle run-on-save (example)"
+      },
+      {
+        "command": "aoc.meme",
+        "title": "AoC: ✦"
       }
     ],
     "keybindings": [
@@ -91,6 +95,10 @@
       {
         "command": "aoc.replaysBrowser",
         "key": "ctrl+shift+alt+b"
+      },
+      {
+        "command": "aoc.meme",
+        "key": "ctrl+shift+alt+m"
       }
     ],
     "viewsContainers": {
@@ -123,8 +131,23 @@
           "type": "boolean",
           "default": false,
           "description": "Run the example every time a solution or ex.txt is saved."
+        },
+        "aoc.memeChance": {
+          "type": "number",
+          "default": 0.1,
+          "minimum": 0,
+          "maximum": 1,
+          "description": "✦"
         }
       }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "aoc.meme",
+          "when": "false"
+        }
+      ]
     }
   }
 }

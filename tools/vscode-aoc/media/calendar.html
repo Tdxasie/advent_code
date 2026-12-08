@@ -269,6 +269,14 @@ let last = performance.now();
   requestAnimationFrame(frame);
 })(last);
 
+// \u2191\u2191\u2193\u2193\u2190\u2192\u2190\u2192 B A
+const KONAMI = ['ArrowUp','ArrowUp','ArrowDown','ArrowDown','ArrowLeft','ArrowRight','ArrowLeft','ArrowRight','b','a'];
+let konami = 0;
+addEventListener('keydown', e => {
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  konami = k === KONAMI[konami] ? konami + 1 : k === 'ArrowUp' && konami === 2 ? 2 : (k === KONAMI[0] ? 1 : 0);  // ↑↑↑↓… still counts
+  if (konami === KONAMI.length) { konami = 0; vsc.postMessage({ type: 'cmd', id: 'aoc.meme' }); }
+});
 vsc.postMessage({ type: 'ready' });
 </script>
 </body>

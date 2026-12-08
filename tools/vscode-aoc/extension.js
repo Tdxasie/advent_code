@@ -340,9 +340,68 @@ function refresh(event) {
   }
 }
 
+// ------------------------------------------------------------------ ✦
+// memes/ at the root of the repo: a random one in a new tab next to the puzzle,
+// never the same twice until they've all been seen. Click it for another.
+const MEME_EXT = /\.(png|jpe?g|gif|webp|svg|avif|webm)$/i;
+function nextMeme() {
+  const dir = path.join(root, 'memes');
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => MEME_EXT.test(f)).sort(); } catch { /* no folder yet */ }
+  if (!files.length) return null;
+  let bag = (context.workspaceState.get('aoc.memeBag') || []).filter(f => files.includes(f));
+  if (!bag.length) {  // a fresh shuffled round
+    bag = files.slice();
+    for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+  }
+  const f = bag.shift();
+  context.workspaceState.update('aoc.memeBag', bag);
+  return path.join(dir, f);
+}
+function memeHtml(webview, file) {
+  const src = webview.asWebviewUri(vscode.Uri.file(file));
+  const media = /\.webm$/i.test(file)
+    ? `<video src="${src}" autoplay loop playsinline></video>`
+    : `<img src="${src}" alt="">`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; media-src ${webview.cspSource}; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<style>
+  html,body{margin:0;height:100%;background:radial-gradient(ellipse at center,#1b1a17 0%,#0d0d0c 70%);overflow:hidden;cursor:pointer}
+  body{display:grid;place-items:center}
+  img,video{max-width:92vw;max-height:88vh;border-radius:10px;box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.06);
+    animation:in .55s cubic-bezier(.2,1.4,.4,1) both}
+  @keyframes in{from{opacity:0;transform:scale(.86) rotate(-2deg)}to{opacity:1;transform:none}}
+  .hint{position:fixed;bottom:14px;left:0;right:0;text-align:center;font:11px/1 ui-monospace,monospace;letter-spacing:.2em;
+    color:#d8b25a;opacity:0;animation:hint 4s 1.2s both}
+  @keyframes hint{0%,100%{opacity:0}20%,70%{opacity:.55}}
+</style></head><body>${media}<div class="hint">\u2726 CLICK FOR ANOTHER \u2726</div>
+<script>const vs = acquireVsCodeApi(); document.body.onclick = () => vs.postMessage({ type: 'again' });</script>
+</body></html>`;
+}
+let surprise = null;  // the meme a run opened by itself: the next run closes it
+function showMeme(opts = {}) {
+  const file = nextMeme();
+  if (!file) return opts.quiet ? null : vscode.window.showInformationMessage('\u2726 Put some images in a memes/ folder at the root of the repo.');
+  const dir = path.join(root, 'memes');
+  const p = vscode.window.createWebviewPanel('aoc.meme', '\u2726', { viewColumn: vscode.ViewColumn.Two, preserveFocus: !!opts.quiet },
+    { enableScripts: true, localResourceRoots: [vscode.Uri.file(dir)] });
+  p.iconPath = vscode.Uri.file(path.join(context.extensionPath, 'media', 'star.svg'));
+  p.webview.html = memeHtml(p.webview, file);
+  p.webview.onDidReceiveMessage(m => { if (m && m.type === 'again') { const f = nextMeme(); if (f) p.webview.html = memeHtml(p.webview, f); } });
+  return p;
+}
+// after each run: now and then a meme pops up (without taking the focus); the next run takes it away
+function memeOnRun() {
+  if (surprise) { surprise.dispose(); return; }
+  if (Date.now() < verdictUntil || Math.random() >= cfg().get('memeChance', 0.1)) return;
+  surprise = showMeme({ quiet: true });
+  if (surprise) surprise.onDidDispose(() => { surprise = null; });
+}
+
 // ------------------------------------------------------------------ commands
 function registerCommands() {
   const cmd = (id, fn) => context.subscriptions.push(vscode.commands.registerCommand(id, fn));
+  cmd('aoc.meme', () => showMeme());
   const need = () => { const t = target(); if (!t) vscode.window.showInformationMessage('No day yet: AoC: New day'); return t; };
   cmd('aoc.run', () => { const t = need(); if (t) aoc(`-y ${t.year} run ${t.day} ${t.part}`); });
   cmd('aoc.runExample', () => { const t = need(); if (t) aoc(`-y ${t.year} run ${t.day} ${t.part} -e`); });
@@ -395,6 +454,7 @@ function registerWatchers() {
       replaysYear = +path.basename(path.dirname(uri.fsPath));
       if (Date.now() > verdictUntil) showPanel('replays', false);
       render('replays');
+      memeOnRun();
     }, 200);
   });
   // example on save

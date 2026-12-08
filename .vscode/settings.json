@@ -1,5 +1,6 @@
 {
 	"aoc.runOnSave": true,
+	"aoc.memeChance": 0.15,
 	"ruff.lint.enable": false,
 	"ruff.organizeImports": false,
 	"ruff.fixAll": false,
@@ -7,9 +8,8 @@
 	"ruff.codeAction.disableRuleComment.enable": false,
 	"ruff.codeAction.fixViolation.enable": false,
 	"workbench.browser.autoReloadOnFileChange": true,
-
 	"[python]": {
-	"editor.defaultFormatter": "charliermarsh.ruff",
-	"editor.formatOnSave": true
+		"editor.defaultFormatter": "charliermarsh.ruff",
+		"editor.formatOnSave": true
 	}
 }
