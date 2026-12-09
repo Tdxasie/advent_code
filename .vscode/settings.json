@@ -1,7 +1,14 @@
 {
 	"aoc.runOnSave": true,
 	"aoc.memeChance": 0.15,
-	"aoc.game.idleMinutes": 3,
+	"aoc.game.idleMinutes": 1,
+	"aoc.game.tuning": {
+		"enemySpeed": 1.2,
+		"spawnRate": 0.8,
+		"codeSlow": 0.5,
+		"chests": 4,
+		"bossEvery": 25
+	},
 	"ruff.lint.enable": false,
 	"ruff.organizeImports": false,
 	"ruff.fixAll": false,

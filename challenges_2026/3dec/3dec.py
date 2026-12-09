@@ -14,7 +14,6 @@ for i, line in enumerate(viz.each(lines)):
 
 maxsize = min(max([i[0] for i in trees]), max([i[1] for i in trees]))
 
-
 print(maxsize)
 for i, tree in enumerate(viz.each(trees)):
     for j in range(1, maxsize - max(tree) + 1):

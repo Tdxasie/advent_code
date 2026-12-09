@@ -430,11 +430,34 @@ async function takeover(id, title, htmlFile, column, onMsg, maximize = true) {
     done();
   }));
 }
+// webviews can't play sound unless clicked: the page renders the soundtrack, the system plays it
+function playWav(b64, ready) {
+  const file = path.join(require('os').tmpdir(), `aoc-fireworks-${process.pid}.wav`);
+  fs.writeFileSync(file, Buffer.from(b64, 'base64'));
+  const { spawn } = require('child_process');
+  let proc = null;
+  try {
+    if (process.platform === 'win32') {
+      // load first, say "ready", wait for the go: the picture and the sound start together
+      const ps = `$p = New-Object System.Media.SoundPlayer '${file.replace(/'/g, "''")}'; $p.Load(); [Console]::Out.WriteLine('ready'); [Console]::Out.Flush(); [void][Console]::In.ReadLine(); $p.PlaySync()`;
+      proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], { windowsHide: true });
+      let said = false;
+      proc.stdout.on('data', d => { if (!said && String(d).includes('ready')) { said = true; proc.stdin.write('\n'); ready(); } });
+    } else {
+      proc = spawn(process.platform === 'darwin' ? 'afplay' : 'paplay', [file]);
+      ready();
+    }
+    proc.on('error', () => ready());
+  } catch { ready(); }
+  return () => { try { proc && proc.kill(); } catch { /* already over */ } };
+}
 async function fireworks(v) {
   const { editor } = codeOnScreen();
   const mega = Math.random() < 0.05;
+  let stopSound = () => {};
   await takeover('aoc.fireworks', '\u2605', 'fireworks.html', editor ? editor.viewColumn : vscode.ViewColumn.One, (m, p) => {
     if (m.type === 'ready') p.webview.postMessage({ type: 'go', answer: v.answer, day: +v.day, part: +v.part, mega });
+    else if (m.type === 'audio') { stopSound = playWav(m.data, () => p.webview.postMessage({ type: 'start' })); p.onDidDispose(() => stopSound()); }
     else if (m.type === 'done') p.dispose();
   });
 }
@@ -510,9 +533,10 @@ function editorLook() {
     breadcrumbs: vscode.workspace.getConfiguration('breadcrumbs').get('enabled') !== false,
   };
 }
-let lastActivity = Date.now(), gameBar = null;
-async function playCode() {
+let lastActivity = Date.now(), gameBar = null, gameOpen = false, idleFired = false;
+async function playCode(auto) {
   if (gameBar) gameBar.hide();
+  if (gameOpen) return;
   const { editor } = codeOnScreen();
   if (!editor) return vscode.window.showInformationMessage('\u2726 Open a file first: it becomes the level.');
   const doc = editor.document, lines = [];
@@ -521,21 +545,25 @@ async function playCode() {
   const first = editor.visibleRanges[0] ? editor.visibleRanges[0].start.line : 0, cursor = editor.selection.active.line;
   let theme; try { theme = gameTheme(); } catch { theme = null; }
   // a tab in the same group, no maximize: it opens right where your code was, at the same place
-  await takeover('aoc.game', file, 'game.html', editor.viewColumn, (m, p) => {
-    if (m.type === 'ready') p.webview.postMessage({ type: 'level', lines, file, first, cursor, look: editorLook(), theme,
+  gameOpen = true;
+  try { await takeover('aoc.game', file, 'game.html', editor.viewColumn, (m, p) => {
+    if (m.type === 'ready') p.webview.postMessage({ type: 'level', lines, file, first, cursor, look: editorLook(), theme, wait: auto === true,
       tune: { difficulty: cfg().get('game.difficulty', 'normal'), ...(cfg().get('game.tuning') || {}) },
       best: context.workspaceState.get(key) || null });
     else if (m.type === 'best') context.workspaceState.update(key, m.score);
     else if (m.type === 'close') p.dispose();
-  }, false);
+  }, false); } finally { gameOpen = false; }
   lastActivity = Date.now();
 }
-// after a few quiet minutes (aoc.game.idleMinutes), a little invitation shows up in the status bar
+// after a few quiet minutes (aoc.game.idleMinutes) the game opens by itself, paused until you press a key
+// (the 🚀 in the status bar stays as a manual way in)
 function idleInvite() {
   if (!gameBar) { gameBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, -1000);
     gameBar.text = '$(rocket)'; gameBar.tooltip = 'your code is a level'; gameBar.command = 'aoc.play'; context.subscriptions.push(gameBar); }
   const mins = cfg().get('game.idleMinutes', 10);  // 0 = never
-  if (mins > 0 && Date.now() - lastActivity > mins * 60 * 1000) gameBar.show(); else gameBar.hide();
+  const idle = mins > 0 && Date.now() - lastActivity > mins * 60 * 1000;
+  if (idle) gameBar.show(); else { gameBar.hide(); idleFired = false; }
+  if (idle && !idleFired && !gameOpen && codeOnScreen().editor) { idleFired = true; playCode(true); }
 }
 
 // ------------------------------------------------------------------ commands
@@ -607,7 +635,7 @@ function registerWatchers() {
   }));
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => refresh()));
   // activity: typing, saving, switching files (for the idle invitation)
-  const busy = () => { lastActivity = Date.now(); if (gameBar) gameBar.hide(); };
+  const busy = () => { lastActivity = Date.now(); idleFired = false; if (gameBar) gameBar.hide(); };
   context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(busy), vscode.workspace.onDidSaveTextDocument(busy),
     vscode.window.onDidChangeActiveTextEditor(busy));
 }

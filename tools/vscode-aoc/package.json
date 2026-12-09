@@ -2,7 +2,7 @@
   "name": "aoc-helper",
   "displayName": "AoC helper",
   "description": "Advent of Code cockpit: calendar, layout, puzzle and replay tabs, one-key run and submit.",
-  "version": "0.13.2",
+  "version": "0.14.2",
   "publisher": "pierre",
   "license": "MIT",
   "engines": {
@@ -169,7 +169,7 @@
         "aoc.game.tuning": {
           "type": "object",
           "default": {},
-          "description": "✦✦ fine tuning, multipliers on top of the preset: enemyHp, enemySpeed, enemyDamage, spawnRate, ramp, playerHp, playerSpeed, codeSlow, chests, bossEvery (seconds)",
+          "description": "✦✦ fine tuning, multipliers on top of the preset: enemyHp, enemySpeed, enemyDamage, spawnRate, ramp, playerHp, playerSpeed, codeSlow, chests, xp (level-up speed), bossEvery (seconds)",
           "properties": {
             "enemyHp": {
               "type": "number"
@@ -198,6 +198,9 @@
             "chests": {
               "type": "number"
             },
+            "xp": {
+              "type": "number"
+            },
             "bossEvery": {
               "type": "number"
             }
@@ -207,7 +210,7 @@
           "type": "number",
           "default": 10,
           "minimum": 0,
-          "description": "✦✦ minutes without typing before the 🚀 shows up in the status bar (0 = never)"
+          "description": "✦✦ minutes without typing before the game opens by itself, paused until you press a key (0 = never)"
         }
       }
     },
