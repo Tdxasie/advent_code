@@ -424,6 +424,7 @@ async function takeover(id, title, htmlFile, column, onMsg, maximize = true) {
   let maxed = false;
   if (maximize) { try { await vscode.commands.executeCommand('workbench.action.toggleMaximizeEditorGroup'); maxed = true; } catch { /* older VS Code */ } }
   p.webview.onDidReceiveMessage(m => onMsg(m, p));
+  p.reveal(p.viewColumn, false);  // focus the webview so keys reach it straight away
   return new Promise(done => p.onDidDispose(async () => {
     if (maxed) { try { await vscode.commands.executeCommand('workbench.action.toggleMaximizeEditorGroup'); } catch { /* */ } }
     if (maxed) { try { await layout(); } catch { /* */ } }

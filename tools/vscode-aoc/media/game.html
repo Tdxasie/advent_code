@@ -5,7 +5,7 @@
   canvas { position:fixed; inset:0; width:100%; height:100%; display:block; cursor:none; image-rendering:pixelated; }
 </style></head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="c" tabindex="0" style="outline:none"></canvas>
 <script>
 // Your code, exactly where it was. Something walks in from the gutter. Shoot your way through it.
 const vs = acquireVsCodeApi();
@@ -177,7 +177,12 @@ function reset() {
 
 // ================================================================ input
 cv.addEventListener('pointermove', e => { mouse = { x:e.clientX, y:e.clientY }; });
-cv.addEventListener('pointerdown', e => { e.preventDefault(); mouse = { x:e.clientX, y:e.clientY }; audio();
+// keyboard focus: VS Code doesn't always hand it to the webview when it opens, and preventDefault on
+// pointerdown stops a click from taking it, so we take it ourselves (on open, on click, on hover)
+const grabFocus = () => { if (document.activeElement !== cv) { try { window.focus(); cv.focus({ preventScroll:true }); } catch { /* */ } } };
+cv.addEventListener('pointermove', grabFocus);
+addEventListener('blur', () => { keys = {}; mdown = rdown = false; });  // keys released elsewhere don't stay stuck
+cv.addEventListener('pointerdown', e => { e.preventDefault(); grabFocus(); mouse = { x:e.clientX, y:e.clientY }; audio();
   if (holdIntro) { holdIntro = false; return; }
   if (state === 'chest') return chestClick();
   if (state === 'levelup') { const i = lvCards().findIndex(r => Math.abs(mouse.x - r.x) < r.w / 2 && Math.abs(mouse.y - r.y) < r.h / 2); if (i >= 0) lvPick(i); return; }
@@ -1130,7 +1135,8 @@ function sfx(k) {
 // ================================================================ start
 addEventListener('message', e => {
   if (!e.data || e.data.type !== 'level') return;
-  const d = e.data; holdIntro = !!d.wait; look = d.look; file = d.file; best = d.best; first = d.first; cursorLine = d.cursor;
+  const d = e.data; holdIntro = !!d.wait;
+  grabFocus(); [50, 200, 600, 1200].forEach(t => setTimeout(grabFocus, t)); look = d.look; file = d.file; best = d.best; first = d.first; cursorLine = d.cursor;
   const tune = d.tune || {}, preset = PRESETS[tune.difficulty] ? tune.difficulty : 'normal';
   D = { ...PRESETS[preset], bossEvery:150, ...Object.fromEntries(Object.entries(tune).filter(([k, v]) => typeof v === 'number')), preset };
   TH = d.theme || { bg:'#1e1e1e', fg:'#d4d4d4', lineNo:'#858585', lineNoActive:'#c6c6c6',
