@@ -1,14 +1,25 @@
 {
 	"aoc.runOnSave": true,
 	"aoc.memeChance": 0.15,
-	"aoc.game.idleMinutes": 1,
+
+	// ---- game
+	"aoc.game.difficulty": "normal",   // chill | normal | hard | nightmare (also 1-4 in the game)
+	"aoc.game.idleMinutes": 4,         // opens by itself after this many idle minutes, 0 = never
 	"aoc.game.tuning": {
-		"enemySpeed": 1.2,
-		"spawnRate": 0.8,
-		"codeSlow": 0.1,
-		"chests": 3.5,
-		"bossEvery": 25
+		"enemyHp": 1,          // bug health
+		"enemySpeed": 1.2,     // bug speed
+		"enemyDamage": 1,      // damage the bugs deal
+		"spawnRate": 0.8,      // how often bugs spawn
+		"ramp": 1,             // how fast everything gets harder over time
+		"playerHp": 1,         // your max health
+		"playerSpeed": 1,      // your speed
+		"codeSlow": 0.1,       // your speed inside code (1 = no slowdown, 0.45 = normal)
+		"chests": 3.5,         // how often chests drop
+		"xp": 1,               // how fast you level up
+		"healers": 1,          // how often healers show up
+		"bossEvery": 25        // seconds between bosses (normal: 150)
 	},
+
 	"ruff.lint.enable": false,
 	"ruff.organizeImports": false,
 	"ruff.fixAll": false,

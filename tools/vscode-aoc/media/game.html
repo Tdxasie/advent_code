@@ -46,6 +46,9 @@ function cutSections(lines) {
   }
   return out;
 }
+// in a big file, after 2 minutes in the same section loot dries up (half every minute): no farming the easy part
+const farmK = () => SECTIONS.length > 1 && !gateOpen ? Math.pow(.5, Math.max(0, secT - 120000) / 60000) : 1;
+const overtime = () => SECTIONS.length > 1 && !gateOpen ? Math.max(0, secT - 180000) / 60000 : 0;  // and after 3, it pushes
 const camTop = () => P && P.moved && P.y < hudH() + lh * 2 ? -hudH() : 0;  // above line 1 only when you're under the HUD
 const hudH = () => Math.round(30 + Math.max(8, lh * .5) + Math.max(16, lh * 1.1));  // health, icons, stats: the top band
 const inSec = r => r >= SECTIONS[secCur][0] && r < SECTIONS[secCur][1];
@@ -63,7 +66,7 @@ function bounds() {
   return [top, bot];
 }
 function activate(i) {  // section i becomes the arena
-  secCur = i; gateOpen = false; transit = false; killBossShown = false; finalSpawned = false;
+  secCur = i; gateOpen = false; transit = false; killBossShown = false; finalSpawned = false; secT = 0; otShown = false; lastShown = false;
   const [a, b] = SECTIONS[i];
   winA = Math.max(0, a - 45); winB = Math.min(L.length, b + 45); buildLayers();
   spawners = [];
@@ -164,6 +167,9 @@ const UPGRADES = {
   regen:    { name:'GARBAGE COLLECTION', icon:'G', col:'#7dff6b', max:5, desc:l => `heal ${l * 1.5} hp per second` },
   crit:     { name:'LUCKY CHARM',   icon:'C', col:'#ffe14d', max:5, desc:l => `${5 + l * 8}% critical hits (x2.5)` },
   blades:   { name:'ORBITING BRACES', icon:'{', col:'#6cb6ff', max:5, desc:l => `${l} brace${l > 1 ? 's' : ''} spinning around you` },
+  lbDmg:    { name:'OVERDRIVE',     icon:'Δ', col:'#ff2d55', max:99, lb:true, desc:l => `+8% damage per level, no limit (now +${l * 8}%)` },
+  lbRate:   { name:'OVERCLOCK',     icon:'Ω', col:'#ffd25e', max:99, lb:true, desc:l => `+6% fire rate per level, no limit (now +${l * 6}%)` },
+  lbHp:     { name:'REINFORCED',    icon:'Ψ', col:'#7dff6b', max:99, lb:true, desc:l => `+15 max health per level, healed (now +${l * 15})` },
   magnet:   { name:'MAGNET',        icon:'U', col:'#c9c9ff', max:4, desc:l => `pick things up from ${3 + l * 3} chars away` },
 };
 // evolutions: two upgrades high enough → a gold chest with something new in it
@@ -182,9 +188,9 @@ const lv = k => UP[k] || 0;
 const evoReady = () => Object.keys(EV).length >= 3 ? [] : Object.keys(EVOS).filter(k => !EV[k] && !evoLost[k] && Object.entries(EVOS[k].need).every(([u, n]) => lv(u) >= n));
 const stat = {
   speed: () => cw * .32 * D.playerSpeed * (1 + .1 * lv('speed')) * (EV.burner ? 1.15 : 1),
-  maxHp: () => Math.round((Math.round(100 * D.playerHp) + 25 * lv('heart')) * Math.pow(.75, cu('glass'))),
-  dmg: () => 10 * (1 + .25 * lv('damage')) * Math.pow(.85, cu('blunt')),
-  fireDelay: () => 150 / (1 + .15 * lv('rate')),
+  maxHp: () => Math.round((Math.round(100 * D.playerHp) + 25 * lv('heart') + 15 * lv('lbHp')) * Math.pow(.75, cu('glass'))),
+  dmg: () => 10 * (1 + .25 * lv('damage')) * (1 + .08 * lv('lbDmg')) * Math.pow(.85, cu('blunt')),
+  fireDelay: () => 150 / (1 + .15 * lv('rate')) / (1 + .06 * lv('lbRate')),
   bullets: () => 1 + lv('multi'),
   pierceChars: () => 3 + 2 * lv('pierce'),
   pierceBugs: () => 1 + lv('pierce'),
@@ -221,7 +227,7 @@ const ENEMIES = {
   race:     { hp:800,  speed:.15, dmg:28, size:2.65, body:'#ffe14d', dark:'#6b5a00', from:Infinity, boss:true, xp:25, ai:'race',   mark:'&', title:'RACE CONDITION', sub:'TWO OF THEM. KILL ONE, THE OTHER GETS ANGRY' },
 };
 const BOSSES = ['boss', 'segfault', 'stack', 'leak', 'race'];
-let dashReq = false;
+let dashReq = false, startCamY = null, lastMenuT = -1e9, secT = 0;
 let bossBag = [], lastBoss = null, holdIntro = false;
 // ================================================================ curses (the toll), twists (each section's flavour), the score multiplier
 const CURSES = {
@@ -279,7 +285,7 @@ function reset() {
   bullets = []; spits = []; ghosts = []; parts = []; pops = []; pickups = []; foes = []; pending = []; UP = {}; EV = {}; evoDropped = {};
   xp = 0; plv = 0; lvQueue = 0; lvup = null; zones = []; rings = []; bossN = 0; killBossShown = false; bossBag = []; lastBoss = null; shivering = [];
   kills = 0; combo = 0; maxCombo = 0; score = 0; shake = 0; hitstop = 0; slow = 0; flash = 0; banner = null; chest = null;
-  cam = { x:0, y:first * lh };
+  cam = { x:0, y:startCamY ?? first * lh };
   const row = Math.max(SECTIONS[secCur][0], Math.min(SECTIONS[secCur][1] - 1, cursorLine));
   P = { x:-gutter + cw, y:row * lh + lh / 2, vx:0, vy:0, a:0, cool:0, cool2:0, dead:false, walk:0, hp:0, inv:0, blade:0, holeT:3000, fireT:0, vampT:0, dashCool:0, dashing:0, dashDx:0, dashDy:0 };
   P.hp = stat.maxHp();
@@ -445,7 +451,7 @@ function kill(f, dx, dy) {
   if (f.e.splits) for (let k = 0; k < 3; k++) { const m = spawnFoe('mite', f.x + (Math.random() - .5) * cw * 2, f.y + (Math.random() - .5) * lh, false); m.hp = m.max = m.max * .6; }
   // loot: chests from elites and bosses (and now and then), hearts sometimes
   // fewer chests the deeper you go (and with the curse)
-  const chestK = D.chests * Math.pow(.7, secLvl) * Math.pow(.6, cu('greed')), dueChest = tNow - lastChest > 55000 / chestK;
+  const chestK = D.chests * Math.pow(.7, secLvl) * Math.pow(.6, cu('greed')) * farmK(), dueChest = tNow - lastChest > 55000 / chestK;
   if (f.e.boss) { dropChest(f.x, f.y, f.e.final || (!secLvl && Math.random() < .4) ? 3 : 1); }
   else if (f.elite && Math.random() < Math.min(1, .5 * chestK) || dueChest || Math.random() < .012 * chestK) dropChest(f.x, f.y, Math.random() < .04 ? 3 : 1);
   else if (Math.random() < .045) pickups.push({ type:'heart', x:f.x, y:f.y, t:0 });
@@ -513,9 +519,11 @@ function win(committed) {
 }
 
 // ================================================================ chests: everything stops, it shakes, it bursts, the reel spins
+const upPool = n => { const p = Object.keys(UPGRADES).filter(k => !UPGRADES[k].lb && lv(k) < UPGRADES[k].max);
+  return p.length >= n ? p : [...p, ...Object.keys(UPGRADES).filter(k => UPGRADES[k].lb)]; };
 function openChest(c) {
   state = 'chest'; mdown = rdown = false;
-  const pool = Object.keys(UPGRADES).filter(k => lv(k) < UPGRADES[k].max);
+  const pool = upPool(c.n);
   const picks = [], evo = c.evo && !EV[c.evo] ? c.evo : evoReady()[0];
   if (evo) { picks.push(evo); c.gold = true; }  // an evolution comes first, alone
   else for (let k = 0; k < c.n && pool.length; k++) picks.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
@@ -529,7 +537,7 @@ function chestClick() {
   const last = chest.reels[chest.reels.length - 1].stop;
   if (chest.t < last) { chest.t = last; return; }   // stop the reels
   if (!chest.applied) applyChest();
-  if (chest.t > last + 300) { chest = null; state = 'play'; }
+  if (chest.t > last + 300) { chest = null; state = 'play'; lastMenuT = tNow; }
 }
 function applyChest() {
   chest.applied = true;
@@ -541,7 +549,7 @@ function grant(k) {
   if (EVOS[k]) { EV[k] = 1; flash = .8; flashCol = '255,225,120'; return; }
   if (k === '_heal') { heal(stat.maxHp() / 2); return; }
   UP[k] = Math.min(UPGRADES[k].max, lv(k) + 1);
-  if (k === 'heart') P.hp = stat.maxHp();
+  if (k === 'heart' || k === 'lbHp') P.hp = stat.maxHp();
 }
 // a new evolution is possible: a gold chest lands right next to you
 function checkEvos() {
@@ -556,7 +564,7 @@ function checkEvos() {
 // ================================================================ level up: everything stops, pick one of three
 function openLevelUp() {
   state = 'levelup'; mdown = rdown = false; lvQueue--;
-  const pool = Object.keys(UPGRADES).filter(k => lv(k) < UPGRADES[k].max), picks = [];
+  const pool = upPool(3), picks = [];
   // what you already have is a bit more likely: it's how evolutions happen
   while (picks.length < 3 && pool.length) {
     const w = pool.map(k => lv(k) ? 1.6 : 1), tot = w.reduce((a, b) => a + b, 0); let roll = Math.random() * tot, i = 0;
@@ -583,7 +591,7 @@ function lvTick(dt) {
   fxStep(lvup.fx, dt / 16.7);
   if (lvup.chosen >= 0 && lvup.t - lvup.pickT > 650) {
     checkEvos();
-    if (lvQueue > 0) { const fx = lvup.fx; openLevelUp(); lvup.fx = fx; } else { lvup = null; state = 'play'; }
+    if (lvQueue > 0) { const fx = lvup.fx; openLevelUp(); lvup.fx = fx; } else { lvup = null; state = 'play'; lastMenuT = tNow; }
   }
 }
 function fxStep(list, f) {
@@ -595,8 +603,9 @@ function fxStep(list, f) {
 let last = 0;
 function loop(now) {
   let dt = Math.min(40, last ? now - last : 16.7); last = now;
-  if (state === 'chest') { chest.t += dt; chestTick(dt); draw(now); requestAnimationFrame(loop); return; }
-  if (state === 'levelup') { lvup.t += dt; lvTick(dt); draw(now); requestAnimationFrame(loop); return; }
+  const rush = tNow - lastMenuT < 12000 ? 2.6 : 1;  // the last menu closed moments ago: this one plays fast
+  if (state === 'chest') { chest.t += dt * rush; chestTick(dt * rush); draw(now); requestAnimationFrame(loop); return; }
+  if (state === 'levelup') { lvup.t += dt * rush; lvTick(dt * rush); draw(now); requestAnimationFrame(loop); return; }
   if (hitstop > 0) { hitstop -= dt; dt = 0; }
   if (slow > 0) { slow -= dt; dt *= .3; }
   tNow += dt;
@@ -690,8 +699,10 @@ function update(dt) {
     // spawning: endless, faster and faster; the boss clock stops while a boss is around
     // the boss clock: faster with each section; from section 3 on, bosses stack (more with harder presets)
     const bossCap = 1 + Math.floor(secLvl / 2) + (D.preset === 'nightmare' ? 1 : 0), bossesUp = foes.filter(x => x.alive && x.e.boss).length;
-    nextSpawn -= dt; if (bossesUp < bossCap && !pending.some(p => p.hatch && ENEMIES[p.kind].boss)) nextBoss -= dt;
-    const alive = foes.filter(x => x.alive).length + shivering.length, cap = (6 + el / 9 * D.ramp) * D.spawnRate * (1 + .4 * secLvl) * (tw() === 'swarm' ? 1.8 : tw() === 'elite' ? .6 : 1);
+    secT += dt;
+    if (overtime() > 0 && !otShown) { otShown = true; banner = { big:'OVERTIME', small:'TOO LONG IN HERE: LOOT DRIES UP, THE BUGS POUR IN', col:'#ff2d55', t:0, fade:2600 }; sfx('boss'); }
+    nextSpawn -= dt * (1 + overtime() * .8); if (bossesUp < bossCap && !pending.some(p => p.hatch && ENEMIES[p.kind].boss)) nextBoss -= dt;
+    const alive = foes.filter(x => x.alive).length + shivering.length, cap = (6 + el / 9 * D.ramp) * D.spawnRate * (1 + .4 * secLvl) * (1 + overtime() * .5) * (tw() === 'swarm' ? 1.8 : tw() === 'elite' ? .6 : 1);
     if (nextSpawn <= 0 && alive < cap && !transit && tw() !== 'bossroom') {
       const kinds = Object.keys(ENEMIES).filter(k => ENEMIES[k].from * D.ramp <= el || k === 'healer' && tw() === 'nest');
       const weights = kinds.map(k => k === 'mite' ? 5 : k === 'runner' ? 3 : k === 'tank' ? 1 : k === 'healer' ? .35 * D.healers * (tw() === 'nest' ? 8 : 1) : k === 'spitter' ? 2 * (1 + 2 * cu('spit')) : 2);
@@ -722,7 +733,7 @@ function update(dt) {
       if (p.vx) { p.x += p.vx * f; p.y += p.vy * f; p.vx *= Math.pow(.85, f); p.vy *= Math.pow(.85, f); if (Math.abs(p.vx) + Math.abs(p.vy) < .05) p.vx = p.vy = 0; }
       if (d < stat.magnet() || p.pulled) { const k = p.type === 'xp' ? Math.min(.4, .12 + p.t / 20000) : .15; p.x += (P.x - p.x) * k * f; p.y += (P.y - p.y) * k * f; if (p.type === 'xp') p.pulled = true; }
       if (d < cw * 1.2) { pickups.splice(i, 1);
-        if (p.type === 'xp') { xp += p.v * D.xp; while (xp >= xpNeed()) { xp -= xpNeed(); plv++; lvQueue++; } sfx('gem'); }
+        if (p.type === 'xp') { xp += p.v * D.xp * farmK(); while (xp >= xpNeed()) { xp -= xpNeed(); plv++; lvQueue++; } sfx('gem'); }
         else if (p.type === 'heart') { heal(25); pops.push({ x:P.x, y:P.y - lh, text:'+25', t:0, col:'#7dff6b' }); sfx('heal'); }
         else { openChest(p); return; } }
       else if (p.type === 'heart' && p.t > 15000) pickups.splice(i, 1);
@@ -1024,6 +1035,7 @@ function draw(now) {
   if (flash > .02) { g.fillStyle = `rgba(${flashCol},${flash * .35})`; g.fillRect(0, 0, W, H); }
   if (hurtT > .05) { const v = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .3, W / 2, H / 2, Math.max(W, H) * .7); v.addColorStop(0, 'rgba(255,0,40,0)'); v.addColorStop(1, `rgba(255,0,40,${hurtT * .5})`); g.fillStyle = v; g.fillRect(0, 0, W, H); }
   drawDark();
+  drawRemaining(now);
   hud(now);
   if (state === 'chest') drawChest(now);
   if (state === 'levelup') drawLevelUp(now);
@@ -1286,7 +1298,7 @@ function drawBeams(now) {
   for (const p of pending) if (p.mine) { const on = Math.floor(now / (p.t < 400 ? 60 : 160)) % 2; g.fillStyle = on ? '#ff2d55' : '#5a0010'; g.fillRect(Math.round(sx(p.x)) - PIX * 2, Math.round(sy(p.y)) - PIX * 2, PIX * 4, PIX * 4); }
 }
 // lights out: only a circle around you
-let darkC = null;
+let darkC = null, otShown = false;
 function drawDark() {
   if (tw() !== 'dark' || gateOpen) return;
   // darkness on its own layer, with holes cut out: around you, and wherever a healer just pulsed
@@ -1295,10 +1307,41 @@ function drawDark() {
   d.globalCompositeOperation = 'source-over'; d.clearRect(0, 0, W, H); d.fillStyle = 'rgba(0,0,0,.94)'; d.fillRect(0, 0, W, H);
   d.globalCompositeOperation = 'destination-out';
   const hole = (x, y, R, a) => { const grd = d.createRadialGradient(x, y, R * .5, x, y, R); grd.addColorStop(0, `rgba(0,0,0,${a})`); grd.addColorStop(1, 'rgba(0,0,0,0)'); d.fillStyle = grd; d.beginPath(); d.arc(x, y, R, 0, 7); d.fill(); };
-  hole(sx(P.x), sy(P.y), cw * 13, 1);
+  hole(sx(P.x), sy(P.y), cw * 9, 1);
+  { // a flashlight: a long cone where you aim
+    const x = sx(P.x), y = sy(P.y), R = cw * 48, half = .38, grd = d.createRadialGradient(x, y, cw * 2, x, y, R);
+    grd.addColorStop(0, 'rgba(0,0,0,1)'); grd.addColorStop(.7, 'rgba(0,0,0,.85)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
+    d.fillStyle = grd; d.beginPath(); d.moveTo(x, y); d.arc(x, y, R, P.a - half, P.a + half); d.closePath(); d.fill(); }
   for (const z of zones) if (z.type === 'light') { const k = 1 - z.t / z.life; hole(sx(z.x), sy(z.y), z.R * (.6 + .4 * Math.min(1, z.t / 200)), Math.min(1, k * 1.5)); }
   for (const f of foes) if (f.alive && f.e.healer) hole(sx(f.x), sy(f.y), cw * 2.5, .6);  // healers glow a little, always
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.drawImage(darkC, 0, 0); g.restore();
+}
+let lastShown = false;
+function drawRemaining(now) {
+  if (state !== 'play' || gateOpen || codeLeft <= 0 || codeLeft > Math.max(25, codeTotal * .04)) return;
+  if (!lastShown) { lastShown = true; banner = { big:'ALMOST', small:`${codeLeft} CHARACTERS LEFT  ·  FOLLOW THE ARROWS`, col:'#ffd25e', t:0, fade:2000 }; }
+  const [a, b] = SECTIONS[secCur], k = .55 + .45 * Math.sin(now / 160), off = [];
+  g.lineWidth = Math.max(1, PIX * .75);
+  for (let r = a; r < b; r++) for (let c = 0; c < L[r].length; c++) {
+    if (!ALIVE[r][c] || L[r][c] === ' ') continue;
+    const x = sx(c * cw), y = sy(r * lh);
+    if (x < gutter - cw || x > W || y < top0 - lh || y > H) { off.push([c * cw + cw / 2, r * lh + lh / 2]); continue; }
+    g.strokeStyle = `rgba(255,210,94,${k})`; g.strokeRect(Math.round(x) - 1.5, Math.round(y) + .5, Math.ceil(cw) + 3, lh - 1);
+    g.fillStyle = COL[r][c]; g.font = font; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(L[r][c], x, y + lh / 2 + 1);  // on top of the dark too
+  }
+  // arrows to the nearest few you can't see
+  off.sort((p, q) => Math.hypot(p[0] - P.x, p[1] - P.y) - Math.hypot(q[0] - P.x, q[1] - P.y));
+  const cx = sx(P.x), cy = sy(P.y), m = 26;
+  for (const [wx0, wy0] of off.slice(0, 5)) {
+    const ang = Math.atan2(sy(wy0) - cy, sx(wx0) - cx), dx = Math.cos(ang), dy = Math.sin(ang);
+    const t = Math.min(dx ? ((dx > 0 ? W - m : gutter + m) - cx) / dx : 1e9, dy ? ((dy > 0 ? H - m - 10 : top0 + hudH() + 12) - cy) / dy : 1e9);  // below the HUD, above the XP bar
+    const ax = cx + dx * t, ay = cy + dy * t;
+    g.save(); g.translate(ax, ay); g.rotate(ang); g.scale(1.4, 1.4); g.globalAlpha = .7 + .3 * k;
+    g.fillStyle = '#000'; g.beginPath(); g.moveTo(12, 0); g.lineTo(-9, -10); g.lineTo(-9, 10); g.closePath(); g.fill();
+    g.fillStyle = '#ffd25e'; g.beginPath(); g.moveTo(9, 0); g.lineTo(-7, -7); g.lineTo(-7, 7); g.closePath(); g.fill();
+    g.restore();
+  }
+  g.globalAlpha = 1;
 }
 // medals for a small file: time targets from the amount of code
 function medal(ms) {
@@ -1479,14 +1522,16 @@ addEventListener('message', e => {
   document.body.style.background = TH.bg;
   fs = look.fontSize; lh = look.lineHeight;
   font = `${look.fontWeight || 'normal'} ${fs}px ${look.fontFamily || 'Consolas, "Courier New", monospace'}`;
-  g.font = font; cw = g.measureText('M').width + (look.letterSpacing || 0);
+  g.font = font; cw = look.charWidth || g.measureText('M').width + (look.letterSpacing || 0);  // a host may give the editor's exact cell width
   L = d.lines.map(s => s.replace(/\t/g, '    ').replace(/\s+$/, ''));
-  COL = colorize(L); SECTIONS = cutSections(L);
+  // per-character colours from the host's own highlighter (runs of [start, end, colour] per line), else our Python tokenizer
+  COL = d.colors ? L.map((s, r) => { const a = Array(s.length).fill(TH.fg); for (const [x0, x1, c] of d.colors[r] || []) for (let i = x0; i < Math.min(x1, s.length); i++) a[i] = c; return a; }) : colorize(L);
+  SECTIONS = cutSections(L); startCamY = typeof d.scrollY === 'number' ? d.scrollY : null;
   const digit = g.measureText('0').width, numsW = look.lineNumbers ? Math.max(look.minChars, String(L.length).length) * digit : 0;
   const glyph = look.glyphMargin ? 18 : 0;
-  numRight = glyph + numsW;
-  gutter = glyph + numsW + look.decorations + (look.folding ? Math.round(lh * .9) : 0);
-  top0 = look.breadcrumbs ? 22 : 0;
+  numRight = look.numRightPx ?? glyph + numsW;
+  gutter = look.gutterPx ?? glyph + numsW + look.decorations + (look.folding ? Math.round(lh * .9) : 0);
+  top0 = look.top0Px ?? (look.breadcrumbs ? 22 : 0);
   PIX = Math.max(2, Math.round(fs / 7));
   reset(); requestAnimationFrame(loop);
 });

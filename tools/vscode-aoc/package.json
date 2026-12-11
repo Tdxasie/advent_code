@@ -2,7 +2,7 @@
   "name": "aoc-helper",
   "displayName": "AoC helper",
   "description": "Advent of Code cockpit: calendar, layout, puzzle and replay tabs, one-key run and submit.",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "publisher": "pierre",
   "license": "MIT",
   "engines": {
