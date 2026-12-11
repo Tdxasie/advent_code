@@ -5,8 +5,8 @@
 	"aoc.game.tuning": {
 		"enemySpeed": 1.2,
 		"spawnRate": 0.8,
-		"codeSlow": 0.5,
-		"chests": 4,
+		"codeSlow": 0.1,
+		"chests": 3.5,
 		"bossEvery": 25
 	},
 	"ruff.lint.enable": false,
